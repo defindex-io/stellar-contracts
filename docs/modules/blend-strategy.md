@@ -113,6 +113,7 @@ Called by: DeFindex vaults through `DeFindexStrategyClient`. Deployed by `src/st
 - **`b_rate` is refreshed but not always persisted.** `get_strategy_reserve_updated` returns an updated copy; reserves are only written back in `reserves::deposit`, `reserves::withdraw` and `reserves::harvest`. A pure `balance()` call leaves storage untouched, which is what makes it a safe read.
 - **`shares_to_b_tokens_down` divides by `total_shares` with no zero guard** (`strategies/blend/src/reserves.rs:47`); it relies on `shares_to_underlying` short-circuiting when totals are zero (`strategies/blend/src/utils.rs:26`). Any new caller must keep that guard.
 - **The strategy is single-asset and single-pool.** `asset` and `pool` are both fixed at construction. One strategy contract per (asset, Blend pool) pair, which is why `public/mainnet.contracts.json` lists one per asset per pool.
+- **The Fixed v2.1 USDC instance earns no BLND today.** `usdc_blend_autocompound_fixed_v2_1_strategy` (`public/mainnet.contracts.json:11`, deployed 2026-12-08 from the pinned hash, threshold 40, keeper `GC7LSN…JGCP`, no bootstrap deposit) supplies to the Blend v2.1 "Fixed v2.1" pool `CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO` (USDC reserve index 1, claim id 3). On 2026-12-08 that pool had no emissions on claim id 3, so `harvest` claims 0 and skips the swap; the yield is the `b_rate` accrual alone. If emissions on id 3 start while the v2.1 backstop holds no BLND, `claim` fails and `harvest` reverts; deposits and withdrawals never call `claim`.
 
 ## Testing
 
