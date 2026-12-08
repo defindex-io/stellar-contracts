@@ -7,7 +7,8 @@
     "usdc_blend_autocompound_etherfuse_strategy": "CCBTSHPUVNKCT5V675AAVYNANHXBU26PTZK2QLS7ZLFNYRJZT5HW3VL6",
     "cetes_blend_autocompound_etherfuse_strategy": "CAZ3LLLKPWEOVK6K4G5NCQ2VXWABLFIPKKNMN5GLKMZKEN7JSKTEMIKN",
     "ustry_blend_autocompound_etherfuse_strategy": "CA3SO5RRKOONAPWVR5XY6CMOYZGN4M4QKVIGX5DFRIIJUJW2SFSELBXL",
-    "tesouro_blend_autocompound_etherfuse_strategy": "CDSCVJHJWUZQMR64FVK3XMND5NKSN7Z23KPRCHKFHVGOEJBWPVH5B5XA"
+    "tesouro_blend_autocompound_etherfuse_strategy": "CDSCVJHJWUZQMR64FVK3XMND5NKSN7Z23KPRCHKFHVGOEJBWPVH5B5XA",
+    "usdc_blend_autocompound_fixed_v2_1_strategy": "CBOOMLVN6JY5AZT523EBAKLXJBNTZHXXLQEBPOKQEXC7WSC474325NBB"
   },
   "hashes": {
     "blend_strategy": "11329c2469455f5a3815af1383c0cdddb69215b1668a17ef097516cde85da988",

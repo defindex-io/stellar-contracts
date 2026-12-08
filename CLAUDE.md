@@ -6,7 +6,7 @@ Core DeFindex protocol: Soroban smart contracts (Rust workspace) plus TypeScript
 It exposes three things to the rest of the org:
 1. **`DeFindexVault`** (`vault/src/lib.rs:56`), a SEP-41 share token that custodies assets and routes them into strategies, and **`DeFindexFactory`** (`factory/src/lib.rs:194`), which deploys vaults from a pinned WASM hash.
 2. **`DeFindexStrategyTrait`** (`strategies/core/src/lib.rs:18`), published to crates.io as `defindex-strategy-core` `0.2.0` (`strategies/core/Cargo.toml:2`, `:4`, `:8`). Strategies written in other repos implement this trait; `deposit`/`withdraw` must return the caller's balance in underlying, not the delta.
-3. **Deployed addresses**, checked in: mainnet factory and 7 Blend strategies (`public/mainnet.contracts.json`), testnet factory, strategies and vaults (`public/testnet.contracts.json`), retired addresses (`public/deprecated.contracts.json`).
+3. **Deployed addresses**, checked in: mainnet factory and 8 Blend strategies (`public/mainnet.contracts.json`), testnet factory, strategies and vaults (`public/testnet.contracts.json`), retired addresses (`public/deprecated.contracts.json`).
 It consumes the Soroswap router (swaps and reward compounding), Blend V2 pools (the only production strategy), and `@stellar/stellar-sdk` for deployment.
 
 ## Workspace layout
