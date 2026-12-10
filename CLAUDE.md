@@ -76,16 +76,14 @@ Needs a Rust toolchain with the `wasm32v1-none` target and the `stellar` CLI on 
 
 No DeFindex SDK, API or frontend repository is referenced from this codebase. Consumers of the contract interface are not named in source here.
 
-## Module Documentation Convention (MANDATORY)
+## Module docs
 
-Every module has a living doc at `docs/modules/<module>.md`. [`docs/modules/README.md`](docs/modules/README.md) is the index that routes a module's source path to its doc. These are the fast on-ramp for anyone, human or agent, touching a module.
+`docs/modules/README.md` routes each source path to one doc. Before changing a module, read only its doc, never the whole folder.
 
-**Progressive disclosure, do NOT load all docs at once.** When you are about to touch a module, open `docs/modules/README.md`, find the ONE doc matching the code you are changing, and read only that. Never pull the whole `docs/modules/` folder into context.
+A module doc holds only what the code can't tell you: quirks, invariants, footguns, and contracts with other modules. No file maps, endpoint lists, changelogs or dates; git has the history.
 
-**The workflow rule:**
-1. **Before modifying a module, read its `docs/modules/<module>.md` first.** It holds the file map, key methods with `file:line`, dependencies, and gotchas.
-2. **After modifying a module, update its doc in the same change.** New or removed entrypoints, changed auth, new storage keys, new errors or events, new gotchas, dependency changes. Bump the "Last verified" date.
-3. Doc claims must be verified against source and cite `file:line`. Never document something you have not confirmed exists. Write `_TBD, unverified_` rather than guessing.
-4. **Adding a new module?** Create its `docs/modules/<module>.md` and add a row to `docs/modules/README.md` in the same change.
-
-Docs follow a shared template: Purpose, Structure, Public surface, Key methods (`file:line`), Storage and TTL, Errors, Events, Dependencies, Gotchas and invariants, Testing.
+- Update the doc only when your change adds, changes or invalidates one of those. Rewrite the affected lines and delete what is no longer true; don't append.
+- Budget: 150 lines and 8 KB per doc. Over budget means prune before adding.
+- Never write business or private information: partner or customer names tied to commercial terms, prices, negotiated fees, deal status, people and roles, internal discussions, or who decided what and when. State the technical rule without the story ("the fee is set per partner, `fee_bps`").
+- Verify every claim against the source; anchor by symbol name, not line number.
+- A new module gets its doc and a README row in the same change.
