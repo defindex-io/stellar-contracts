@@ -128,3 +128,6 @@ mod vault_blend_strategy;
 
 #[allow(unused)]
 mod limits;
+
+#[allow(unused)]
+mod strategy_management;

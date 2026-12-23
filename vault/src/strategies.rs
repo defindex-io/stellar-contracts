@@ -1,9 +1,12 @@
 use defindex_strategy_core::DeFindexStrategyClient;
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
-use soroban_sdk::{vec, Address, Env, IntoVal, Symbol, panic_with_error};
+use soroban_sdk::{vec, Address, Env, IntoVal, String, Symbol, panic_with_error};
 
+use crate::constants::{MAX_STRATEGIES, STRATEGIES_REGISTRY};
 use crate::report::Report;
-use crate::storage::{get_report, set_report};
+use crate::storage::{
+    get_liquidity_strategy, get_report, remove_report, set_liquidity_strategy, set_report,
+};
 use crate::{
     storage::{get_asset, get_assets, get_total_assets, set_asset},
     ContractError,
@@ -145,9 +148,41 @@ pub fn invest_in_strategy(
     strategy_address: &Address,
     amount: &i128,
 ) -> Result<Report, ContractError> {
+    authorize_strategy_transfer(e, asset_address, strategy_address, amount);
     let strategy_client = get_strategy_client(&e, strategy_address.clone());
-    let mut report = get_report(e, strategy_address);
+    let strategy_funds = strategy_client.deposit(amount, &e.current_contract_address());
 
+    Ok(report_investment(e, strategy_address, amount, strategy_funds))
+}
+
+/// Invests in a strategy. Returns `false`, with nothing moved, if its `deposit` fails.
+pub fn try_invest_in_strategy(
+    e: &Env,
+    asset_address: &Address,
+    strategy_address: &Address,
+    amount: &i128,
+) -> bool {
+    authorize_strategy_transfer(e, asset_address, strategy_address, amount);
+    let strategy_client = get_strategy_client(e, strategy_address.clone());
+
+    let strategy_funds = match strategy_client.try_deposit(amount, &e.current_contract_address()) {
+        Ok(Ok(strategy_funds)) => strategy_funds,
+        // The deposit went through but did not return a balance
+        Ok(Err(_)) => strategy_client.balance(&e.current_contract_address()),
+        Err(_) => return false,
+    };
+    report_investment(e, strategy_address, amount, strategy_funds);
+
+    true
+}
+
+/// Lets the strategy pull `amount` of the asset from the vault in the next call.
+fn authorize_strategy_transfer(
+    e: &Env,
+    asset_address: &Address,
+    strategy_address: &Address,
+    amount: &i128,
+) {
     e.authorize_as_current_contract(vec![
         &e,
         InvokerContractAuthEntry::Contract(SubContractInvocation {
@@ -164,18 +199,107 @@ pub fn invest_in_strategy(
             sub_invocations: vec![&e],
         }),
     ]);
+}
 
-    let strategy_funds = strategy_client.deposit(amount, &e.current_contract_address());
+/// Updates the report of a strategy after investing `amount`, given its new balance.
+fn report_investment(
+    e: &Env,
+    strategy_address: &Address,
+    amount: &i128,
+    strategy_funds: i128,
+) -> Report {
+    let mut report = get_report(e, strategy_address);
 
     // Reports
     // Store Strategy invested funds for reports
-    report.gains_or_losses = strategy_funds
+    report.gains_or_losses = report.gains_or_losses
+        .checked_add(strategy_funds)
+        .unwrap_or_else(|| panic_with_error!(e, ContractError::ArithmeticError))
         .checked_sub(report.prev_balance)
         .unwrap_or_else(|| panic_with_error!(e, ContractError::ArithmeticError))
         .checked_sub(*amount)
         .unwrap_or_else(|| panic_with_error!(e, ContractError::ArithmeticError));
     report.prev_balance = strategy_funds;
+    // At most the balance before this investment is owed
+    report.locked_fee = report.locked_fee.min(strategy_funds.saturating_sub(*amount).max(0));
     set_report(e, strategy_address, &report);
 
-    Ok(report)
+    report
+}
+
+/// Adds a strategy listed in the registry to its asset. Returns the asset.
+pub fn add_strategy(
+    e: &Env,
+    strategy_address: &Address,
+    name: &String,
+) -> Result<Address, ContractError> {
+    let is_listed: bool = e.invoke_contract(
+        &Address::from_str(e, STRATEGIES_REGISTRY),
+        &Symbol::new(e, "is_listed"),
+        vec![e, strategy_address.to_val()],
+    );
+    if !is_listed {
+        return Err(ContractError::StrategyNotListed);
+    }
+
+    let strategy_client = get_strategy_client(e, strategy_address.clone());
+    let asset_address = strategy_client.asset();
+
+    for i in 0..get_total_assets(e)? {
+        let mut asset = get_asset(e, i)?;
+        if asset.address != asset_address {
+            continue;
+        }
+        if get_strategy_struct(strategy_address, &asset).is_ok() {
+            return Err(ContractError::DuplicatedStrategy);
+        }
+        if asset.strategies.len() >= MAX_STRATEGIES {
+            return Err(ContractError::WrongStrategiesLength);
+        }
+        if strategy_client.balance(&e.current_contract_address()) != 0 {
+            return Err(ContractError::StrategyNotEmpty);
+        }
+        asset.strategies.push_back(Strategy {
+            address: strategy_address.clone(),
+            name: name.clone(),
+            paused: false,
+        });
+        set_asset(e, i, &asset);
+
+        return Ok(asset_address);
+    }
+
+    Err(ContractError::StrategyDoesNotSupportAsset)
+}
+
+/// Removes a strategy with no balance and nothing left in its report. The report and its
+/// liquidity role go with it.
+/// Returns the asset and the removed strategy.
+pub fn remove_strategy(
+    e: &Env,
+    strategy_address: &Address,
+) -> Result<(Address, Strategy), ContractError> {
+    for i in 0..get_total_assets(e)? {
+        let mut asset = get_asset(e, i)?;
+        let Some(j) = asset.strategies.iter().position(|s| &s.address == strategy_address) else {
+            continue;
+        };
+        let balance = get_strategy_client(e, strategy_address.clone())
+            .balance(&e.current_contract_address());
+        let report = get_report(e, strategy_address);
+        if balance != 0 || report.prev_balance != 0 || report.gains_or_losses != 0 {
+            return Err(ContractError::StrategyNotEmpty);
+        }
+        let strategy = asset.strategies.get_unchecked(j as u32);
+        asset.strategies.remove(j as u32);
+        set_asset(e, i, &asset);
+        remove_report(e, strategy_address);
+        if get_liquidity_strategy(e, &asset.address).as_ref() == Some(strategy_address) {
+            set_liquidity_strategy(e, &asset.address, &None);
+        }
+
+        return Ok((asset.address, strategy));
+    }
+
+    Err(ContractError::StrategyNotFound)
 }

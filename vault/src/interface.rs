@@ -77,7 +77,7 @@ pub trait VaultTrait {
     /// This function processes a deposit by transferring each specified asset amount from the user's address to
     /// the vault and mints vault shares that represent the user's proportional share in the vault. Additionally, 
     /// if the `invest` parameter is set to `true`, the function will immediately generate and execute investment 
-    /// allocations based on the vault's strategy configuration.
+    /// allocations into the liquidity strategy of each asset.
     ///
     /// # Parameters
     /// * `e` - The current environment reference (`Env`), for access to the contract state and utilities.
@@ -106,14 +106,13 @@ pub trait VaultTrait {
     ///    - Transfers assets from user to vault
     ///    - Mints vault shares to represent ownership
     /// 4. **Investment Processing** (if `invest` is true):
-    ///    - Generates investment allocations based on current strategy ratios
-    ///    - Executes investments by deploying idle funds to strategies
+    ///    - Invests each amount in the liquidity strategy of its asset
+    ///    - Leaves it idle if there is none, it is paused or its `deposit` fails
     /// 5. **Event Emission**:
     ///    - Emits deposit event with amounts and minted shares
     ///
     /// # Notes
     /// - The function maintains proportional share minting across multiple assets
-    /// - Investment allocations follow existing strategy ratios when `invest` is true
     /// - Deposited funds remain idle if `invest` is false
     ///
     /// # Errors
@@ -122,7 +121,6 @@ pub trait VaultTrait {
     ///   - Input validation fails
     ///   - Asset transfers fail
     ///   - Share calculations encounter arithmetic errors
-    ///   - Investment execution fails (when `invest` is true)
     fn deposit(
         e: Env,
         amounts_desired: Vec<i128>,
@@ -447,4 +445,21 @@ pub trait VaultManagementTrait {
     /// # Returns
     /// * `Result<Vec<(Address, i128)>, ContractError>` - A vector of tuples with asset addresses and the total distributed fee amounts.
     fn distribute_fees(e: Env, caller: Address) -> Result<Vec<(Address, i128)>, ContractError>;
+
+    /// Adds a strategy listed in the strategies registry to the asset it uses. Manager only.
+    fn add_strategy(e: Env, strategy_address: Address, name: String) -> Result<(), ContractError>;
+
+    /// Removes a strategy whose balance and report are at 0. Manager only.
+    fn remove_strategy(e: Env, strategy_address: Address) -> Result<(), ContractError>;
+
+    /// Sets the liquidity strategy of an asset, or unsets it with `None`. Manager or Rebalance Manager.
+    fn set_liquidity_strategy(
+        e: Env,
+        caller: Address,
+        asset: Address,
+        strategy_address: Option<Address>,
+    ) -> Result<(), ContractError>;
+
+    /// Returns the liquidity strategy of an asset, if it has one.
+    fn get_liquidity_strategy(e: Env, asset: Address) -> Option<Address>;
 }

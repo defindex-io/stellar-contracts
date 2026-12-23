@@ -6,7 +6,7 @@ test: build
 	cargo test
 
 build:
-	cargo build --target wasm32v1-none --release
+	cargo build --target wasm32v1-none --release --features "$(FEATURES)"
 	stellar contract optimize --wasm ../target/wasm32v1-none/release/defindex_vault.wasm
 	@rm ../target/wasm32v1-none/release/defindex_vault.wasm
 fmt:

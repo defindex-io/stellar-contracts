@@ -40,7 +40,8 @@ pub fn fetch_idle_funds_for_asset(e: &Env, asset: &Address) -> i128 {
 ///
 /// # Returns
 /// * `Result<i128, ContractError>` - Returns the total invested funds in the strategy (excluding locked fees) as 
-///   an `i128`. Returns a `ContractError` if an error occurs (e.g., overflow, underflow, report update failure or if for any case the locked fees are greater than the strategy invested funds).
+///   an `i128`. Returns a `ContractError` if an error occurs (e.g., overflow, underflow, report update failure).
+///   Returns 0 when the locked fees are greater than the strategy balance.
 ///
 pub fn fetch_strategy_invested_funds(e: &Env, strategy_address: &Address, report_and_lock_fees: bool) -> Result<i128, ContractError> {
     let strategy_client = get_strategy_client(e, strategy_address.clone());
@@ -49,15 +50,12 @@ pub fn fetch_strategy_invested_funds(e: &Env, strategy_address: &Address, report
     if !report_and_lock_fees {
         let locked_fee = get_report(e, strategy_address).locked_fee;
         if locked_fee > strategy_invested_funds {
-            return Err(ContractError::WrongLockedFees);
+            return Ok(0);
         }
         return Ok(strategy_invested_funds
             .checked_sub(locked_fee).unwrap_or_else(|| panic_with_error!(&e, ContractError::ArithmeticError)))
     } else {
         let locked_fee = report::update_report_and_lock_fees(e, strategy_address, strategy_invested_funds)?.locked_fee;
-        if locked_fee > strategy_invested_funds {
-            return Err(ContractError::WrongLockedFees);
-        }
         Ok(strategy_invested_funds.checked_sub(locked_fee).unwrap_or_else(|| panic_with_error!(&e, ContractError::ArithmeticError)))
     }
 }

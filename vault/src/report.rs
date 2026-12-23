@@ -11,7 +11,7 @@ use crate::{
         set_report,
         get_vault_fee
     },
-    strategies::unwind_from_strategy,
+    strategies::{get_strategy_client, unwind_from_strategy},
     ContractError
 };
 
@@ -181,9 +181,22 @@ pub fn update_report_and_lock_fees(
     let mut report = get_report(&e, &strategy_address);
     report.report(strategy_invested_funds)?;
     report.lock_fee(get_vault_fee(&e))?;
+    // At most the strategy balance is owed
+    report.locked_fee = report.locked_fee.min(strategy_invested_funds);
     set_report(&e, &strategy_address, &report);
 
     Ok(report)
+}
+
+/// Lowers the locked fee of a strategy to its balance, if it is higher.
+pub fn cap_locked_fee(e: &Env, strategy_address: &Address) {
+    let mut report = get_report(e, strategy_address);
+    if report.locked_fee > 0 {
+        let strategy_client = get_strategy_client(e, strategy_address.clone());
+        let balance = strategy_client.balance(&e.current_contract_address());
+        report.locked_fee = report.locked_fee.min(balance);
+        set_report(e, strategy_address, &report);
+    }
 }
 
 pub fn distribute_strategy_fees(e: &Env, strategy_address: &Address, access_control: &AccessControl, asset: &Address) -> Result<i128, ContractError> {

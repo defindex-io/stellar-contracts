@@ -648,6 +648,9 @@ fn blend() {
     vault_contract.rebalance(&manager, &invest_instructions);
     let invest_usage= check_limits_return_info(&setup.env, "Invest");
 
+    let liquidity_strategy = strategies.get(0).unwrap().address;
+    vault_contract.set_liquidity_strategy(&manager, &usdc.address, &Some(liquidity_strategy));
+
     /* ----------------------------------------------------------- Deposit and invest ---------------------------------------------------- */
     setup.env.cost_estimate().budget().reset_unlimited();
     vault_contract.deposit(
@@ -660,11 +663,13 @@ fn blend() {
 
 
     /* ---------------------------------------------------------- Rebalance: Unwind ------------------------------------------------------ */
+    // The first deposit leaves 1000 in the strategy
+    let unwind_amount = starting_balance / num_strategies as i128 - 1000;
     let mut unwind_instructions = svec![&setup.env];
     for i in 0..num_strategies {
         unwind_instructions.push_back(Instruction::Unwind(
             strategies.get(i).unwrap().address.clone(),
-            starting_balance / num_strategies as i128,
+            unwind_amount,
         ));
     }
     setup.env.cost_estimate().budget().reset_unlimited();
@@ -677,7 +682,7 @@ fn blend() {
     for i in 0..num_strategies {
         invest_instructions.push_back(Instruction::Invest(
             strategies.get(i).unwrap().address.clone(),
-            starting_balance / num_strategies as i128,
+            unwind_amount,
         ));
     }
     vault_contract.rebalance(&manager, &invest_instructions);
@@ -989,6 +994,9 @@ fn blend_panic() {
     setup.env.cost_estimate().budget().reset_unlimited();
     vault_contract.rebalance(&manager, &invest_instructions);
     let invest_usage= check_limits_return_info(&setup.env, "Invest");
+
+    let liquidity_strategy = strategies.get(0).unwrap().address;
+    vault_contract.set_liquidity_strategy(&manager, &usdc.address, &Some(liquidity_strategy));
 
     /* ----------------------------------------------------------- Deposit and invest ---------------------------------------------------- */
     setup.env.cost_estimate().budget().reset_unlimited();

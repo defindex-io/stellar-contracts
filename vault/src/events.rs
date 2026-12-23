@@ -1,5 +1,5 @@
 //! Definition of the Events used in the DeFindex Vault contract
-use soroban_sdk::{contracttype, symbol_short, Address, Env, Symbol, Val, Vec};
+use soroban_sdk::{contracttype, symbol_short, Address, Env, String, Symbol, Val, Vec};
 
 use crate::{models::{AssetInvestmentAllocation, CurrentAssetInvestmentAllocation}, report::Report};
 
@@ -332,3 +332,75 @@ pub(crate) fn emit_rebalance_zapper_event(
     e.events()
         .publish(("DeFindexVault", symbol_short!("rebalance")), event);
 } */
+
+// STRATEGY ADDED EVENT
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StrategyAddedEvent {
+    pub strategy_address: Address,
+    pub asset: Address,
+    pub name: String,
+}
+
+/// Publishes a `StrategyAddedEvent` to the event stream.
+pub(crate) fn emit_strategy_added_event(e: &Env, strategy_address: Address, asset: Address, name: String) {
+    let event = StrategyAddedEvent {
+        strategy_address,
+        asset,
+        name,
+    };
+
+    e.events()
+        .publish(("DeFindexVault", symbol_short!("added")), event);
+}
+
+// STRATEGY REMOVED EVENT
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StrategyRemovedEvent {
+    pub strategy_address: Address,
+    pub asset: Address,
+    pub name: String,
+}
+
+/// Publishes a `StrategyRemovedEvent` to the event stream.
+pub(crate) fn emit_strategy_removed_event(e: &Env, strategy_address: Address, asset: Address, name: String) {
+    let event = StrategyRemovedEvent {
+        strategy_address,
+        asset,
+        name,
+    };
+
+    e.events()
+        .publish(("DeFindexVault", symbol_short!("removed")), event);
+}
+
+// LIQUIDITY STRATEGY CHANGED EVENT
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiquidityStrategyChangedEvent {
+    pub asset: Address,
+    pub strategy_address: Option<Address>,
+    pub name: Option<String>,
+    pub caller: Address,
+}
+
+/// Publishes a `LiquidityStrategyChangedEvent` to the event stream.
+/// `strategy_address` and `name` are `None` when the asset has no liquidity strategy anymore.
+pub(crate) fn emit_liquidity_strategy_changed_event(
+    e: &Env,
+    asset: Address,
+    strategy_address: Option<Address>,
+    name: Option<String>,
+    caller: Address,
+) {
+    let event = LiquidityStrategyChangedEvent {
+        asset,
+        strategy_address,
+        name,
+        caller,
+    };
+
+    e.events()
+        .publish(("DeFindexVault", symbol_short!("liquidity")), event);
+}

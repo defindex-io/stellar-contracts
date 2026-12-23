@@ -153,6 +153,11 @@ fn n_assets_one_strategy_hodl() {
         amounts_min.push_back(desired_amount);
     }
 
+    for asset in assets.iter() {
+        let strategy = asset.strategies.get(0).unwrap();
+        vault_contract.set_liquidity_strategy(&manager, &asset.address, &Some(strategy.address));
+    }
+
     setup.env.cost_estimate().budget().reset_unlimited();
     vault_contract.deposit(&amounts_desired, &amounts_min, user, &true);
     let deposit_and_invest_usage = check_limits_return_info(&setup.env, "Deposit and Invest");
@@ -331,6 +336,11 @@ fn n_assets_one_strategy_fixed() {
 
         amounts_desired.push_back(desired_amount);
         amounts_min.push_back(desired_amount);
+    }
+
+    for asset in assets.iter() {
+        let strategy = asset.strategies.get(0).unwrap();
+        vault_contract.set_liquidity_strategy(&manager, &asset.address, &Some(strategy.address));
     }
 
     setup.env.cost_estimate().budget().reset_unlimited();
@@ -580,6 +590,11 @@ fn n_assets_one_strategy_blend() {
 
         amounts_desired.push_back(desired_amount);
         amounts_min.push_back(desired_amount);
+    }
+
+    for asset in assets.iter() {
+        let strategy = asset.strategies.get(0).unwrap();
+        vault_contract.set_liquidity_strategy(&manager, &asset.address, &Some(strategy.address));
     }
 
     setup.env.cost_estimate().budget().reset_unlimited();

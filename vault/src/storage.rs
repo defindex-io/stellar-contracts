@@ -29,6 +29,7 @@ enum DataKey {
     DeFindexProtocolFeeRate,
     Factory,
     Report(Address),
+    LiquidityStrategy(Address), // Liquidity strategy by asset
 }
 
 // AssetStrategySet(index)
@@ -175,4 +176,25 @@ pub fn set_is_upgradable(e: &Env, value: &bool) {
 
 pub fn is_upgradable(e: &Env) -> bool {
     e.storage().instance().get(&DataKey::Upgradable).unwrap_or(true)
+}
+
+pub fn remove_report(e: &Env, strategy_address: &Address) {
+    e.storage()
+        .persistent()
+        .remove(&DataKey::Report(strategy_address.clone()));
+}
+
+// Liquidity strategy, one per asset
+pub fn set_liquidity_strategy(e: &Env, asset: &Address, strategy: &Option<Address>) {
+    let key = DataKey::LiquidityStrategy(asset.clone());
+    match strategy {
+        Some(strategy) => e.storage().instance().set(&key, strategy),
+        None => e.storage().instance().remove(&key),
+    }
+}
+
+pub fn get_liquidity_strategy(e: &Env, asset: &Address) -> Option<Address> {
+    e.storage()
+        .instance()
+        .get(&DataKey::LiquidityStrategy(asset.clone()))
 }

@@ -26,7 +26,7 @@ use router::{internal_swap_exact_tokens_for_tokens, internal_swap_tokens_for_exa
 use deposit::process_deposit;
 use funds::{fetch_strategy_invested_funds, fetch_total_managed_funds};
 use interface::{AdminInterfaceTrait, VaultManagementTrait, VaultTrait};
-use investment::generate_investment_allocations;
+use investment::invest_in_liquidity_strategies;
 use models::{AssetInvestmentAllocation, CurrentAssetInvestmentAllocation, Instruction, StrategyAllocation};
 use storage::{
     extend_instance_ttl, get_assets, get_defindex_protocol_fee_rate,
@@ -182,7 +182,7 @@ impl VaultTrait for DeFindexVault {
     /// This function processes a deposit by transferring each specified asset amount from the user's address to
     /// the vault and mints vault shares that represent the user's proportional share in the vault. Additionally, 
     /// if the `invest` parameter is set to `true`, the function will immediately generate and execute investment 
-    /// allocations based on the vault's strategy configuration.
+    /// allocations into the liquidity strategy of each asset.
     ///
     /// # Parameters
     /// * `e` - The current environment reference (`Env`), for access to the contract state and utilities.
@@ -211,14 +211,13 @@ impl VaultTrait for DeFindexVault {
     ///    - Transfers assets from user to vault
     ///    - Mints vault shares to represent ownership
     /// 4. **Investment Processing** (if `invest` is true):
-    ///    - Generates investment allocations based on current strategy ratios
-    ///    - Executes investments by deploying idle funds to strategies
+    ///    - Invests each amount in the liquidity strategy of its asset
+    ///    - Leaves it idle if there is none, it is paused or its `deposit` fails
     /// 5. **Event Emission**:
     ///    - Emits deposit event with amounts and minted shares
     ///
     /// # Notes
     /// - The function maintains proportional share minting across multiple assets
-    /// - Investment allocations follow existing strategy ratios when `invest` is true
     /// - Deposited funds remain idle if `invest` is false
     ///
     /// # Errors
@@ -227,7 +226,6 @@ impl VaultTrait for DeFindexVault {
     ///   - Input validation fails
     ///   - Asset transfers fail
     ///   - Share calculations encounter arithmetic errors
-    ///   - Investment execution fails (when `invest` is true)
     fn deposit(
         e: Env,
         amounts_desired: Vec<i128>,
@@ -252,23 +250,7 @@ impl VaultTrait for DeFindexVault {
         events::emit_deposit_event(&e, from, amounts.clone(), shares_to_mint.clone(), total_shares_supply, total_managed_funds.clone());
 
         let asset_investments = if invest {
-            let allocations = generate_investment_allocations(&e, &total_managed_funds, &amounts)?;
-            //iterate between allocations to execute investments
-            for allocation in allocations.iter() {
-                //Validate if alloctation is not empty
-                if let Some(allocation) = allocation.clone() {
-                    let strategies = allocation.strategy_allocations;
-                    for strategy in strategies {
-                        if let Some(strategy) = strategy {
-                            let strategy_address = strategy.strategy_address;
-                            let amount = strategy.amount;
-                            invest_in_strategy(&e, &allocation.asset, &strategy_address, &amount)?;
-                        }
-
-                    }
-                }
-            }
-            Some(allocations)
+            Some(invest_in_liquidity_strategies(&e, &total_managed_funds, &amounts))
         } else {
             None
         };
@@ -366,26 +348,18 @@ impl VaultTrait for DeFindexVault {
                         );
                     }
                     let mut cumulative_amount_for_asset = idle_funds;
-                    let remaining_amount_to_unwind =
-                        requested_withdrawal_amount.checked_sub(idle_funds).unwrap();
-                    // Iterate through the strategies to unwind the remaining amount
-                    for (i, strategy_allocation) in
-                        asset.strategy_allocations.iter().enumerate()
+                    // The liquidity strategy pays first, then the others in list order
+                    let liquidity_strategy = storage::get_liquidity_strategy(&e, asset_address);
+                    let is_liquidity = |s: &StrategyAllocation| Some(&s.strategy_address) == liquidity_strategy.as_ref();
+                    let allocations = &asset.strategy_allocations;
+                    for strategy_allocation in allocations.iter().filter(is_liquidity)
+                        .chain(allocations.iter().filter(|s| !is_liquidity(s)))
                     {
-                        // If the current strategy is the last one, unwind the remaining amount
-                        let strategy_amount_to_unwind: i128 =
-                            if i == asset.strategy_allocations.len().checked_sub(1).unwrap_or(0) as usize {
-                                requested_withdrawal_amount
-                                    .checked_sub(cumulative_amount_for_asset)
-                                    .unwrap()
-                            } else {
-                                // Calculate the proportional amount to unwind from this strategy
-                                remaining_amount_to_unwind
-                                    .checked_mul(strategy_allocation.amount)
-                                    .and_then(|result| result.checked_div(asset.invested_amount))
-                                    .unwrap_or(0)
-                            };
-    
+                        let strategy_amount_to_unwind = requested_withdrawal_amount
+                            .checked_sub(cumulative_amount_for_asset)
+                            .unwrap()
+                            .min(strategy_allocation.amount);
+
                         if strategy_amount_to_unwind > 0 {
                             let remaining_balance = unwind_from_strategy(
                                 &e,
@@ -400,6 +374,9 @@ impl VaultTrait for DeFindexVault {
                             );
                             cumulative_amount_for_asset = cumulative_amount_for_asset.checked_add(strategy_amount_to_unwind).ok_or(ContractError::Overflow)?;
                         }
+                    }
+                    if cumulative_amount_for_asset != requested_withdrawal_amount {
+                        return Err(ContractError::InsufficientManagedFunds);
                     }
                     withdrawn_amounts.push_back(cumulative_amount_for_asset);
                 }
@@ -1055,6 +1032,7 @@ impl VaultManagementTrait for DeFindexVault {
             let mut total_fees_distributed: i128 = 0;
 
             for strategy in asset.strategies.iter() {
+                report::cap_locked_fee(&e, &strategy.address);
                 total_fees_distributed =
                 total_fees_distributed.checked_add(
                     report::distribute_strategy_fees(&e, &strategy.address, &access_control, &asset.address)?)
@@ -1069,5 +1047,62 @@ impl VaultManagementTrait for DeFindexVault {
         events::emit_fees_distributed_event(&e, distributed_fees.clone());
 
         Ok(distributed_fees)
+    }
+
+    /// Adds a strategy listed in the strategies registry to the asset it uses.
+    fn add_strategy(e: Env, strategy_address: Address, name: String) -> Result<(), ContractError> {
+        extend_instance_ttl(&e);
+        let access_control = AccessControl::new(&e);
+        access_control.require_role(&RolesDataKey::Manager);
+
+        let asset = strategies::add_strategy(&e, &strategy_address, &name)?;
+        events::emit_strategy_added_event(&e, strategy_address, asset, name);
+        Ok(())
+    }
+
+    /// Removes a strategy whose balance and report are at 0. If it was the liquidity strategy, that is unset too.
+    fn remove_strategy(e: Env, strategy_address: Address) -> Result<(), ContractError> {
+        extend_instance_ttl(&e);
+        let access_control = AccessControl::new(&e);
+        access_control.require_role(&RolesDataKey::Manager);
+
+        let (asset, strategy) = strategies::remove_strategy(&e, &strategy_address)?;
+        events::emit_strategy_removed_event(&e, strategy_address, asset, strategy.name);
+        Ok(())
+    }
+
+    /// Sets the strategy that takes the deposits and pays the withdrawals of an asset first, or
+    /// unsets it with `None`.
+    fn set_liquidity_strategy(
+        e: Env,
+        caller: Address,
+        asset: Address,
+        strategy_address: Option<Address>,
+    ) -> Result<(), ContractError> {
+        extend_instance_ttl(&e);
+        let access_control = AccessControl::new(&e);
+        access_control.require_any_role(
+            &[RolesDataKey::RebalanceManager, RolesDataKey::Manager],
+            &caller,
+        );
+
+        let asset_strategy_set = get_assets(&e)?
+            .iter()
+            .find(|a| a.address == asset)
+            .ok_or(ContractError::AssetNotFound)?;
+        let name = match &strategy_address {
+            Some(address) => Some(get_strategy_struct(address, &asset_strategy_set)?.name),
+            None => None,
+        };
+
+        storage::set_liquidity_strategy(&e, &asset, &strategy_address);
+        events::emit_liquidity_strategy_changed_event(&e, asset, strategy_address, name, caller);
+        Ok(())
+    }
+
+    /// Returns the liquidity strategy of an asset, if it has one.
+    fn get_liquidity_strategy(e: Env, asset: Address) -> Option<Address> {
+        extend_instance_ttl(&e);
+        storage::get_liquidity_strategy(&e, &asset)
     }
 }

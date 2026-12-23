@@ -870,6 +870,11 @@ fn from_strategies_one_asset_two_strategies_success() {
         ),
     ];
     defindex_contract.rebalance(&test.rebalance_manager, &instructions);
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(strategy_client_1.address.clone()),
+    );
 
     let strategy_1_balance_before_withdraw = test.token_0.balance(&test.strategy_client_token_0.address);
     let strategy_2_balance_before_withdraw = test.token_0.balance(&strategy_client_1.address);
@@ -881,8 +886,9 @@ fn from_strategies_one_asset_two_strategies_success() {
     defindex_contract.withdraw(&withdraw_amount, &min_amounts_out, &users[0]);
 
     let unwind_amount = withdraw_amount - idle_funds_before_withdraw;
-    let strategy_1_expected_unwind = (unwind_amount as f64 * 0.8) as i128;
-    let strategy_2_expected_unwind = (unwind_amount as f64 * 0.2) as i128;
+    // The liquidity strategy pays all it has, and the other one pays the rest
+    let strategy_2_expected_unwind = amount_to_invest_1;
+    let strategy_1_expected_unwind = unwind_amount - amount_to_invest_1;
 
 
     let strategy_1_balance_after_withdraw = test.token_0.balance(&test.strategy_client_token_0.address);

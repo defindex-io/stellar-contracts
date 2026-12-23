@@ -404,5 +404,6 @@ impl<'a> DeFindexVaultTest<'a> {
     }
 }
 
+mod mock_strategy;
 mod soroswap_setup;
 mod vault;

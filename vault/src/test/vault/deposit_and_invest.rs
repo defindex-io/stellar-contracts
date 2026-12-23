@@ -268,6 +268,11 @@ fn one_asset_previous_investment_success() {
     ];
 
     defindex_contract.rebalance(&test.rebalance_manager, &invest_instructions);
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
 
     // Now we should have:
     let mut total_managed_funds_expected = Vec::new(&test.env);
@@ -318,7 +323,7 @@ fn one_asset_previous_investment_success() {
         &true,
     );
 
-    // because there was already some strategy allocation, all of the amount2 should be invested
+    // because the asset has a liquidity strategy, all of the amount2 should be invested
 
     // check balances after deposit
     let df_balance = defindex_contract.balance(&users[0]);
@@ -424,6 +429,19 @@ fn several_assets_no_previous_investment() {
     let df_balance = defindex_contract.balance(&users[0]);
     assert_eq!(df_balance, 0i128);
 
+    // nothing is invested: no asset has a liquidity strategy
+    let nothing_invested = Some(sorobanvec![
+        &test.env,
+        Some(AssetInvestmentAllocation {
+            asset: test.token_0.address.clone(),
+            strategy_allocations: sorobanvec![&test.env, None],
+        }),
+        Some(AssetInvestmentAllocation {
+            asset: test.token_1.address.clone(),
+            strategy_allocations: sorobanvec![&test.env, None],
+        }),
+    ]);
+
     // deposit // however wih no previous investment yet
     let deposit_result = defindex_contract.deposit(
         &sorobanvec![&test.env, amount0, amount1],
@@ -438,7 +456,7 @@ fn several_assets_no_previous_investment() {
         (
             sorobanvec![&test.env, amount0, amount1], 
             amount0 + amount1, 
-            Some(sorobanvec![&test.env, None, None])
+            nothing_invested.clone()
         )
     );
 
@@ -544,7 +562,7 @@ fn several_assets_no_previous_investment() {
         (
             sorobanvec![&test.env, amount0 * 2, amount1 * 2],
             amount0 * 2 + amount1 * 2,
-            Some(sorobanvec![&test.env, None, None])
+            nothing_invested
         )
     );
 
@@ -716,7 +734,17 @@ fn several_assets_wih_previous_investment_success() {
     let total_managed_funds = defindex_contract.fetch_total_managed_funds();
     assert_eq!(total_managed_funds, total_managed_funds_expected);
 
-    // Now that we have previous invesment, we will do deposit and invest and this deposit should be invested directly
+    // Now that each asset has a liquidity strategy, the next deposit should be invested directly
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_1.address,
+        &Some(test.strategy_client_token_1.address.clone()),
+    );
 
     // new user wants to do a deposit with more assets 0 than the proportion, but with minium amount 0
     // multiply amount0 by 2
@@ -985,6 +1013,12 @@ fn one_asset_several_strategies() {
     assert_eq!(invested_funds, (amount_to_invest * 4));
     assert_eq!(idle_funds, deposit_amount - (amount_to_invest * 4));
 
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
+
     // deposit with invest
     let deposit_amount_2 = 1_000_000i128;
     let _deposit1 = defindex_contract.deposit(
@@ -1112,6 +1146,11 @@ fn deposit_simple_then_deposit_and_invest() {
         ),
     ];
     defindex_contract.rebalance(&test.rebalance_manager, &invest_instructions);
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
 
     let invested_funds = defindex_contract.fetch_total_managed_funds().get(0).unwrap().invested_amount;
     let idle_funds = test.token_0.balance(&defindex_contract.address);
@@ -1366,6 +1405,23 @@ fn several_assets_several_strategies() {
     assert_eq!(invested_funds_a2, deposit_amount_2);
     assert_eq!(idle_funds_a2, 0i128);
 
+    // the liquidity strategy of each asset takes the whole deposit
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_1.address,
+        &Some(asset_1_strategy_1.address.clone()),
+    );
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &token_3.address,
+        &Some(asset_2_strategy_2.address.clone()),
+    );
+
     // deposit and invest
     defindex_contract.deposit(
         &sorobanvec![&test.env, deposit_amount_0, deposit_amount_1, deposit_amount_2],
@@ -1374,14 +1430,14 @@ fn several_assets_several_strategies() {
         &true,
     );
 
-    assert_eq!(test.token_0.balance(&test.strategy_client_token_0.address), amount0 / 4 * 2);
-    assert_eq!(test.token_0.balance(&asset_0_strategy_1.address), amount0 / 4); 
-    assert_eq!(test.token_0.balance(&asset_0_strategy_2.address), amount0 / 4); 
-    assert_eq!(test.token_1.balance(&test.strategy_client_token_1.address), amount1 / 4 * 2);
-    assert_eq!(test.token_1.balance(&asset_1_strategy_1.address), amount1 / 4);
-    assert_eq!(test.token_1.balance(&asset_1_strategy_2.address), amount1 / 4);
-    assert_eq!(token_3.balance(&asset_2_strategy_1.address), amount2 / 2);
-    assert_eq!(token_3.balance(&asset_2_strategy_2.address), amount2 / 2);
+    assert_eq!(test.token_0.balance(&test.strategy_client_token_0.address), deposit_amount_0 / 4 * 2 + deposit_amount_0);
+    assert_eq!(test.token_0.balance(&asset_0_strategy_1.address), deposit_amount_0 / 4); 
+    assert_eq!(test.token_0.balance(&asset_0_strategy_2.address), deposit_amount_0 / 4); 
+    assert_eq!(test.token_1.balance(&test.strategy_client_token_1.address), deposit_amount_1 / 4 * 2);
+    assert_eq!(test.token_1.balance(&asset_1_strategy_1.address), deposit_amount_1 / 4 + deposit_amount_1);
+    assert_eq!(test.token_1.balance(&asset_1_strategy_2.address), deposit_amount_1 / 4);
+    assert_eq!(token_3.balance(&asset_2_strategy_1.address), deposit_amount_2 / 2);
+    assert_eq!(token_3.balance(&asset_2_strategy_2.address), deposit_amount_2 / 2 + deposit_amount_2);
 
     let invested_funds_a0 = defindex_contract.fetch_total_managed_funds().get(0).unwrap().invested_amount;
     let idle_funds_a0 = test.token_0.balance(&defindex_contract.address);
@@ -1426,14 +1482,14 @@ fn several_assets_several_strategies() {
         &true,
     );
 
-    assert_eq!(test.token_0.balance(&test.strategy_client_token_0.address), (amount0 * 3) / 4 * 2);
-    assert_eq!(test.token_0.balance(&asset_0_strategy_1.address), (amount0 * 3) / 4); 
-    assert_eq!(test.token_0.balance(&asset_0_strategy_2.address), (amount0 * 3) / 4); 
-    assert_eq!(test.token_1.balance(&test.strategy_client_token_1.address), (amount1 * 3) / 4 * 2);
-    assert_eq!(test.token_1.balance(&asset_1_strategy_1.address), (amount1 * 3) / 4);
-    assert_eq!(test.token_1.balance(&asset_1_strategy_2.address), (amount1 * 3) / 4);
-    assert_eq!(token_3.balance(&asset_2_strategy_1.address), (amount2 * 3) / 2);
-    assert_eq!(token_3.balance(&asset_2_strategy_2.address), (amount2 * 3) / 2);
+    assert_eq!(test.token_0.balance(&test.strategy_client_token_0.address), deposit_amount_0 / 4 * 2 + deposit_amount_0 + amount0 * 2);
+    assert_eq!(test.token_0.balance(&asset_0_strategy_1.address), deposit_amount_0 / 4); 
+    assert_eq!(test.token_0.balance(&asset_0_strategy_2.address), deposit_amount_0 / 4); 
+    assert_eq!(test.token_1.balance(&test.strategy_client_token_1.address), deposit_amount_1 / 4 * 2);
+    assert_eq!(test.token_1.balance(&asset_1_strategy_1.address), deposit_amount_1 / 4 + deposit_amount_1 + amount1 * 2);
+    assert_eq!(test.token_1.balance(&asset_1_strategy_2.address), deposit_amount_1 / 4);
+    assert_eq!(token_3.balance(&asset_2_strategy_1.address), deposit_amount_2 / 2);
+    assert_eq!(token_3.balance(&asset_2_strategy_2.address), deposit_amount_2 / 2 + deposit_amount_2 + amount2 * 2);
     
     let invested_funds_a0 = defindex_contract.fetch_total_managed_funds().get(0).unwrap().invested_amount;
     let idle_funds_a0 = test.token_0.balance(&defindex_contract.address);
@@ -1585,6 +1641,21 @@ fn several_assets_one_strategy_paused() {
         Instruction::Invest(asset_2_strategy.address.clone(), mint_amount/2),
     ];
     defindex_contract.rebalance(&test.rebalance_manager, &invest_instructions);
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_1.address,
+        &Some(test.strategy_client_token_1.address.clone()),
+    );
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &token_2.address,
+        &Some(asset_2_strategy.address.clone()),
+    );
 
     // Check that the funds are invested
     let invested_funds_a0 = defindex_contract.fetch_total_managed_funds().get(0).unwrap().invested_amount;
@@ -1771,6 +1842,16 @@ fn several_assets_one_strategy_paused_and_rescue() {
     ];
 
     defindex_contract.rebalance(&test.rebalance_manager, &invest_instructions);
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_0.address,
+        &Some(test.strategy_client_token_0.address.clone()),
+    );
+    defindex_contract.set_liquidity_strategy(
+        &test.rebalance_manager,
+        &test.token_1.address,
+        &Some(strategy_1.address.clone()),
+    );
 
     // Check that the funds are invested
     let invested_funds_a0 = defindex_contract.fetch_total_managed_funds().get(0).unwrap().invested_amount;
@@ -1827,8 +1908,8 @@ fn several_assets_one_strategy_paused_and_rescue() {
     assert_eq!(invested_funds_a0, ten_lumens + a0_amount);
     assert_eq!(idle_funds_a0, 0);
 
-    assert_eq!(invested_full_funds_a1, ten_lumens*3 + 4_0_000_000i128); //Representing the first deposit + the 2/3 part of the 6 lumens deposited in the paused strategy.
-    assert_eq!(idle_funds_a1, 2_0_000_000i128); //Representing the part of the 6 lumens deposited in the paused strategy.
+    assert_eq!(invested_full_funds_a1, ten_lumens*3); // Only the first deposit
+    assert_eq!(idle_funds_a1, a1_amount); // The liquidity strategy is paused
 
     defindex_contract.rescue(&strategy_1.address, &test.emergency_manager);
 
@@ -1836,8 +1917,8 @@ fn several_assets_one_strategy_paused_and_rescue() {
     let invested_funds_a1 = defindex_contract.fetch_total_managed_funds().get(1).unwrap().invested_amount;
     let idle_funds_a1 = test.token_1.balance(&defindex_contract.address);
 
-    assert_eq!(invested_funds_a1, (ten_lumens*2 + (a1_amount/3)*2)); //(a1_amount/3)*2 is the amount of the not paused strategies (2/3) of the desposit
-    assert_eq!(idle_funds_a1, (ten_lumens + (a1_amount/3))); //a1_amount/3 is the amount of the paused strategy
+    assert_eq!(invested_funds_a1, ten_lumens*2);
+    assert_eq!(idle_funds_a1, ten_lumens + a1_amount);
 
     //Deposit again (the strategy_1 funds should be in idle funds) respecting the 1:3 ratio
     test.token_0_admin_client.mint(&users[0], &2_0_000_000i128);
@@ -1860,7 +1941,7 @@ fn several_assets_one_strategy_paused_and_rescue() {
     assert_eq!(invested_funds_a0, 14_0_000_000i128); // 10_000_000i128 + 2_000_000i128 + 2_000_000i128
     assert_eq!(idle_funds_a0, 0i128); // All invested
 
-    assert_eq!(invested_full_funds_a1, 30_0_000_000i128); // 20_000_000i128 + 4_000_000i128 + 6_000_000i128 (the last deposit splits into the active strategies)
-    assert_eq!(idle_funds_a1, 12_0_000_000i128); // 10_000_000i128 + 2_000_000i128 + 0i128 (the last deposit goes full to the active strategies)
+    assert_eq!(invested_full_funds_a1, ten_lumens*2);
+    assert_eq!(idle_funds_a1, ten_lumens + a1_amount*2); // The rescued strategy is still paused
 
 }
