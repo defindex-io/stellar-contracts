@@ -1,4 +1,4 @@
-SUBDIRS = strategies vault factory integration-test
+SUBDIRS = strategies strategies_registry vault factory integration-test
 
 default: build
 
