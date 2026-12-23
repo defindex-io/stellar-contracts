@@ -1,48 +1,23 @@
+/**
+ * Deploys the Soroswap strategy, a prototype. Not for mainnet.
+ *
+ *   yarn deploy-adapter <network>
+ *
+ * Needs:  DEPLOYER_SECRET_KEY and the WASM from `make build`.
+ * Writes: soroswap_strategy in .soroban/<network>.contracts.json.
+ */
 import { Address, xdr } from "@stellar/stellar-sdk";
 import { AddressBook } from "./utils/address_book.js";
-import {
-  airdropAccount,
-  deployContract,
-  installContract
-} from "./utils/contract.js";
+import { runScript } from "./utils/cli.js";
+import { deployContract, ensureFunded, installContract } from "./utils/contract.js";
 import { config } from "./utils/env_config.js";
 
-export async function deployContracts(addressBook: AddressBook) {
-  if (network != "mainnet") await airdropAccount(loadedConfig.admin);
-  let account = await loadedConfig.horizonRpc.loadAccount(
-    loadedConfig.admin.publicKey()
-  );
-  console.log("publicKey", loadedConfig.admin.publicKey());
-  let balance = account.balances.filter((item) => item.asset_type == "native");
-  console.log("Current Admin account balance:", balance[0].balance);
-
-  console.log("-------------------------------------------------------");
-  console.log("Deploying Soroswap Adapter");
-  console.log("-------------------------------------------------------");
-  await installContract("soroswap_adapter", addressBook, loadedConfig.admin);
-
-  const routerAddress =
-    "CBHNQTKJD76Q55TINIT3PPP3BKLIKIQEXPTQ32GUUU7I3CHBD5JECZLW";
-  const soroswapAdapterInitParams: xdr.ScVal[] = [
-    new Address(routerAddress).toScVal(),
-  ];
-
-  await deployContract(
-    "soroswap_adapter",
-    "soroswap_adapter",
-    addressBook,
-    soroswapAdapterInitParams,
-    loadedConfig.admin
-  );
-}
-
-const network = process.argv[2];
-const loadedConfig = config(network);
-const addressBook = AddressBook.loadFromFile(network);
-
-try {
-  await deployContracts(addressBook);
-} catch (e) {
-  console.error(e);
-}
-addressBook.writeToFile();
+await runScript(async () => {
+  const { network, admin, external, xlm } = config();
+  if (network === "mainnet") throw new Error("The Soroswap strategy is a prototype: do not deploy it on mainnet");
+  await ensureFunded(admin.publicKey());
+  const addressBook = AddressBook.loadFromFile(network);
+  await installContract("soroswap_strategy", addressBook, admin);
+  const initArgs = xdr.ScVal.scvVec([new Address(external.soroswap_router).toScVal()]);
+  await deployContract("soroswap_strategy", "soroswap_strategy", addressBook, [new Address(xlm).toScVal(), initArgs], admin);
+});

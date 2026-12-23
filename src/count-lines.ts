@@ -1,3 +1,9 @@
+/**
+ * Counts the lines of Rust in the factory, the vault and the Blend strategy, without comments or
+ * tests, to size an audit. Offline.
+ *
+ *   yarn count-lines
+ */
 import fs from 'fs';
 import path from 'path';
 

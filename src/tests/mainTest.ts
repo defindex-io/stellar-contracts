@@ -1,283 +1,88 @@
-import { Address, Asset, Keypair } from "@stellar/stellar-sdk";
-import { exit } from "process";
-import { BLEND_USDC_ADDRESS } from "../constants.js";
+/**
+ * Runs the on-chain tests against testnet.
+ *
+ *   yarn test testnet -a          all of them, at the same time
+ *   yarn test testnet -taos -bs   only some
+ *
+ * Each test creates its own accounts and vault, checks every step against the balances on the network
+ * and prints a table with the resources it used. Exits with 1 if anything failed. What each test
+ * covers is in src/README.md.
+ *
+ * Needs: `yarn setup-testnet testnet`, once.
+ */
 import { AddressBook } from "../utils/address_book.js";
-import { airdropAccount } from "../utils/contract.js";
+import { DRY_RUN, positionals, runScript } from "../utils/cli.js";
 import { config } from "../utils/env_config.js";
+import { Context, createActors } from "./context.js";
+import { Suite } from "./harness.js";
+import { blendStrategy, hodlVault } from "./strategies.js";
 import {
-  admin,
-  checkBlendUSDCBalance,
-  emergencyManager,
-  feeReceiver,
-  manager
-} from "../utils/vault.js";
-import { green, red, yellow } from "./common.js";
-import { CreateVaultParams } from "./types.js";
-import { testVaultOneAssetTwoStrategies } from "./vault/one_aset_two_strategies.js";
-import { testVaultOneAssetOneStrategy } from "./vault/one_asset_one_strategy.js";
-import { testVaultTwoAssetsOneStrategy } from "./vault/two_assets_one_strategy.js";
-import { testVaultTwoAssetsTwoStrategies } from "./vault/two_assets_two_strategies.js";
+  oneAssetOneStrategy,
+  oneAssetTwoStrategies,
+  twoAssetsOneStrategy,
+  twoAssetsTwoStrategies,
+} from "./vault/flows.js";
+import { rolesAndUpgrade } from "./vault/governance.js";
 
-const args = process.argv.slice(2);
-const network = args[0];
-const tests = args[1];
+interface Test {
+  flag: string;
+  name: string;
+  /** USDC the test spends, taken from TEST_USER. */
+  usdc?: number;
+  run: (context: Context) => Promise<void>;
+}
 
-const addressBook = AddressBook.loadFromFile(network);
-
-const loadedConfig = config(network);
-const xlmAddress = new Address(
-  Asset.native().contractId(loadedConfig.passphrase)
-);
-
-const testUser = loadedConfig.getUser('TEST_USER') || Keypair.random();
-
-
-const oneAssetOneStrategyParams: CreateVaultParams[] = [
-  {
-    address: xlmAddress,
-    strategies: [
-      {
-        name: "Blend Strategy",
-        address: addressBook.getContractId("xlm_blend_strategy_0"),
-        paused: false,
-      },
-    ],
-  },
+const TESTS: Test[] = [
+  { flag: "-oaos", name: "one asset, one strategy", run: oneAssetOneStrategy },
+  { flag: "-oats", name: "one asset, two strategies", run: oneAssetTwoStrategies },
+  { flag: "-taos", name: "two assets, one strategy", usdc: 30, run: twoAssetsOneStrategy },
+  { flag: "-tats", name: "two assets, two strategies", usdc: 30, run: twoAssetsTwoStrategies },
+  { flag: "-gov", name: "roles and upgrade", run: rolesAndUpgrade },
+  { flag: "-bs", name: "Blend strategy", run: blendStrategy },
+  { flag: "-hodl", name: "hodl vault", run: hodlVault },
 ];
 
-const oneAssetTwoStrategyParams: CreateVaultParams[] = [
-  {
-    address: xlmAddress,
-    strategies: [
-      {
-        name: "Blend Strategy 0",
-        address: addressBook.getContractId("xlm_blend_strategy_0"),
-        paused: false,
-      },
-      {
-        name: "Blend Strategy 1",
-        address: addressBook.getContractId("xlm_blend_strategy_1"),
-        paused: false,
-      },
-    ],
-  },
-];
+const HELP = `Usage: yarn test testnet <flag...>
 
-const twoAssetOneStrategyParams: CreateVaultParams[] = [
-  {
-    address: xlmAddress,
-    strategies: [
-      {
-        name: "xlm_blend_strategy_0",
-        address: addressBook.getContractId("xlm_blend_strategy_0"),
-        paused: false,
-      },
-    ],
-  },
-  {
-    address: BLEND_USDC_ADDRESS,
-    strategies: [
-      {
-        name: "usdc_blend_strategy_0",
-        address: addressBook.getContractId("usdc_blend_strategy_0"),
-        paused: false,
-      },
-    ],
-  },
-];
+  -a      all tests
+${TESTS.map(({ flag, name }) => `  ${flag.padEnd(7)} ${name}`).join("\n")}
 
-const twoAssetTwoStrategiesParams: CreateVaultParams[] = [
-  {
-    address: xlmAddress,
-    strategies: [
-      {
-        name: "xlm_blend_strategy_0",
-        address: addressBook.getContractId("xlm_blend_strategy_0"),
-        paused: false,
-      },
-      {
-        name: "xlm_blend_strategy_1",
-        address: addressBook.getContractId("xlm_blend_strategy_1"),
-        paused: false,
-      },
-    ],
-  },
-  {
-    address: BLEND_USDC_ADDRESS,
-    strategies: [
-      {
-        name: "usdc_blend_strategy_0",
-        address: addressBook.getContractId("usdc_blend_strategy_0"),
-        paused: false,
-      },
-      {
-        name: "usdc_blend_strategy_1",
-        address: addressBook.getContractId("usdc_blend_strategy_1"),
-        paused: false,
-      },
-    ],
-  },
-];
+Run 'yarn setup-testnet testnet' once before the first test.`;
 
+await runScript(async () => {
+  const flags = positionals.slice(1);
+  if (flags.length === 0 || flags.includes("-h")) return console.log(HELP);
+  const unknown = flags.filter((flag) => flag !== "-a" && !TESTS.some((test) => test.flag === flag));
+  if (unknown.length > 0) throw new Error(`Unknown test ${unknown.join(", ")}\n\n${HELP}`);
 
+  const { network } = config();
+  if (network !== "testnet") throw new Error("These tests create vaults and move funds: they only run on testnet");
+  if (DRY_RUN) throw new Error("Tests have no dry run: each step needs the previous one on the network");
 
-async function prepareEnvironment() {
-  if (network !== "mainnet") {
-    await airdropAccount(testUser);
-    await airdropAccount(admin);
-    await airdropAccount(emergencyManager);
-    await airdropAccount(feeReceiver);
-    await airdropAccount(manager);
-    await airdropAccount(testUser);
-    await checkBlendUSDCBalance(testUser);
+  const addressBook = AddressBook.loadFromFile(network);
+  const selected = TESTS.filter(({ flag }) => flags.includes("-a") || flags.includes(flag));
+
+  // One after the other: the USDC payments all come from the same account.
+  const contexts: Context[] = [];
+  for (const { name, usdc } of selected) {
+    contexts.push({ suite: new Suite(name), addressBook, ...(await createActors(usdc)) });
   }
-}
 
+  const outcomes = await Promise.allSettled(selected.map(({ run }, i) => run(contexts[i])));
 
-switch (tests) {
-  case "-h":
-    console.log("");
-    console.log(green, "Usage: yarn test <network> <test>");
-    console.log("");
-    console.log(yellow, "   Options:");
-    console.log(
-      yellow,
-      "       Network: mainnet (not avaliable yet) | testnet"
-    );
-    console.log("");
-    console.log(
-      yellow,
-      `   Tests:       
-       -a  all tests,
-       -oaos one strategy tests,
-       -oats two strategy tests, 
-       -taos two assets one strategy test,
-       -tats two assets two strategies test,
-       -bs blend strategy tests,
-       -bv blend vault tests`       
-    );
-    exit(0);
-  case "-a":
-    console.log(yellow, "Running all tests");
-    try {
-      await prepareEnvironment();
-      const oneAssetOneStrategy = await testVaultOneAssetOneStrategy(addressBook, oneAssetOneStrategyParams, testUser);
-      const oneAssetTwoStrategies = await testVaultOneAssetTwoStrategies(addressBook, oneAssetTwoStrategyParams, testUser, xlmAddress);
-      const twoAssetsOneStrategy = await testVaultTwoAssetsOneStrategy(addressBook, twoAssetOneStrategyParams, testUser, xlmAddress);
-      const twoAssetsTwoStrategies = await testVaultTwoAssetsTwoStrategies(addressBook, twoAssetTwoStrategiesParams, testUser, xlmAddress);
-      /* const blendStrategy = await testBlendStrategy();
-      const blendVault = await testBlendVault(); */
-      console.log(yellow, "----------------------------------------------------------------------------------------------------------------------------------------------")
-      console.log(yellow, "All tests finished, results:");
-      console.log(yellow, "----------------------------------------------------------------------------------------------------------------------------------------------")
-      console.log("")
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------")
-      console.log(green, "One strategy results")
-      console.table(oneAssetOneStrategy.tableData);
-      console.table(oneAssetOneStrategy.budgetData);
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log("");
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log(green, "Two strategies results");
-      console.table(oneAssetTwoStrategies.tableData);
-      console.table(oneAssetTwoStrategies.budgetData);
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log("");
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log(green, "Two asssets one strategy results");
-      console.table(twoAssetsOneStrategy.tableData);
-      console.table(twoAssetsOneStrategy.budgetData);
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log("");
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log(green, "Two asssets two strategies results");
-      console.table(twoAssetsTwoStrategies.tableData);
-      console.table(twoAssetsTwoStrategies.budgetData);
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log("");
-   /*    console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log(green, "Blend strategy test status");
-      console.table(blendStrategy.status);
-      console.table(blendStrategy.budget);
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log("");
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------");
-      console.log(green, "Blend vault test status");
-      console.table(blendVault!.status);
-      console.table(blendVault!.budget);
-      console.log(green, "----------------------------------------------------------------------------------------------------------------------------------------------"); */
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
+  let failed = 0;
+  outcomes.forEach((outcome, i) => {
+    const { suite } = contexts[i];
+    suite.print();
+    failed += suite.failed;
+    if (outcome.status === "rejected") {
+      console.log(`${suite.name} stopped early: ${outcome.reason?.message ?? outcome.reason}`);
+      failed++;
     }
-  case "-oaos":
-    console.log(yellow, "Testing one strategy vault");
-    try {
-      await prepareEnvironment();
-      await testVaultOneAssetOneStrategy(addressBook, oneAssetOneStrategyParams, testUser);
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
-    }
-  case "-oats":
-    console.log(yellow, "Testing two strategies vault");
-    try {
-      await prepareEnvironment();
-      await testVaultOneAssetTwoStrategies(addressBook, oneAssetTwoStrategyParams, testUser, xlmAddress);
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
-    }
-  case "-taos":
-    console.log(yellow, "Testing two assets one strategy vault");
-    try {
-      await prepareEnvironment();
-      await testVaultTwoAssetsOneStrategy(addressBook, twoAssetOneStrategyParams, testUser, xlmAddress);
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
-    }
-  case "-tats":
-    console.log(yellow, "Testing two assets one strategy vault");
-    try {
-      await prepareEnvironment();
-      await testVaultTwoAssetsTwoStrategies(addressBook, twoAssetTwoStrategiesParams, testUser, xlmAddress);
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
-    }
-  /* case "-bs":
-    console.log(yellow, "Testing blend strategy");
-    try {
-      const blendStrategy = await testBlendStrategy();
-      console.log(green, "Blend strategy test status");
-      console.table(blendStrategy.status);
-      console.table(blendStrategy.budget);
-      console.log(green, "---------------------------------------");
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
-    }
-  case "-bv":
-    console.log(yellow, "Testing blend vault");
-    try {
-      const blendVault = await testBlendVault();
-      console.log(green, "Blend vault test status");
-      console.table(blendVault!.status);
-      console.table(blendVault!.budget);
-      console.log(green, "---------------------------------------");
-      exit(0);
-    } catch (error) {
-      console.log(red, "Tests failed:", error);
-      exit(1);
-    } */
-  default:
-    console.log(yellow, "For help run: yarn test <network> -h");
-    exit(0);
-}
+  });
+  for (const { suite } of contexts) {
+    for (const row of suite.rows.filter(({ ok }) => !ok)) console.log(`❌ [${suite.name}] ${row.step}: ${row.detail}`);
+  }
+  if (failed > 0) throw new Error(`${failed} failures`);
+  console.log("All tests passed");
+});

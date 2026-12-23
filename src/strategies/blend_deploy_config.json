@@ -1,6 +1,5 @@
 {
     "mainnet": {
-        "install_contract": "true",
         "strategies":[
             {
                 "name": "autocompound",
@@ -131,7 +130,6 @@
         ]
     },
     "testnet":{
-        "install_contract": "true",
         "strategies":[
             {
                 "name": "autocompound",

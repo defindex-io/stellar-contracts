@@ -1,240 +1,100 @@
-import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import * as fs from 'fs';
-import * as path from 'path';
-import { dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { BLEND_TOKEN, SOROSWAP_ROUTER } from "../constants.js";
+/**
+ * Deploys the production Blend strategies listed in blend_deploy_config.json, each followed by the
+ * strategy's first deposit.
+ *
+ *   yarn deploy-blend <network> <asset|all> [pool name]
+ *
+ * Checks every balance before the first transaction.
+ *
+ * Needs:  DEPLOYER_SECRET_KEY with 35 XLM and a little of each asset. On mainnet it uses the WASM
+ *         already published in `public/`, unless you pass --new-wasm.
+ * Writes: <asset>_blend_<name>_<pool>_strategy in .soroban/<network>.contracts.json.
+ * Mainnet only simulates unless you pass --send.
+ */
+import { Address } from "@stellar/stellar-sdk";
+import { readFileSync } from "node:fs";
 import { AddressBook } from "../utils/address_book.js";
-import {
-  airdropAccount,
-  deployContract,
-  installContract,
-  invokeContract,
-  invokeCustomContract
-} from "../utils/contract.js";
+import { DRY_RUN, positionals, runScript } from "../utils/cli.js";
+import { deployContract, ensureFunded, getTokenBalance, installContract } from "../utils/contract.js";
+import { blendInitArgs, firstDepositAmount, makeFirstDeposit } from "../utils/deploy_tools.js";
 import { config } from "../utils/env_config.js";
 
-const network = process.argv[2];
-const asset = process.argv[3];
-const loadedConfig = config(network);
-const addressBook = AddressBook.loadFromFile(network);
-const othersAddressBook = AddressBook.loadFromFile(network, "../../public");
-
-function loadBlendDeployConfig() {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = dirname(__filename);
-  const configPath = path.join(__dirname, "../../src/strategies/blend_deploy_config.json");
-  const configData = fs.readFileSync(configPath, 'utf8');
-  return JSON.parse(configData);
+interface BlendStrategy {
+  name: string;
+  keeper: string;
+  asset: string;
+  asset_symbol: string;
+  reward_threshold: string;
+  blend_pool_address: string;
+  blend_pool_name: string;
 }
 
-function checkBlendDeployConfigFormat(config: any) {
-  const requiredEnvs = ["mainnet", "testnet"];
-  const requiredStrategyFields = [
-    "name",
-    "keeper",
-    "asset",
-    "asset_symbol",
-    "reward_threshold",
-    "blend_pool_address",
-    "blend_pool_name"
-  ];
-  for (const env of requiredEnvs) {
-    if (!(env in config)) {
-      throw new Error(`Missing environment '${env}' in blend_deploy_config.json`);
-    }
-    if (!Array.isArray(config[env].strategies)) {
-      throw new Error(`'strategies' for '${env}' must be an array in blend_deploy_config.json`);
-    }
-    for (const [i, strategy] of config[env].strategies.entries()) {
-      for (const field of requiredStrategyFields) {
-        if (!(field in strategy)) {
-          throw new Error(`Missing field '${field}' in strategy[${i}] for '${env}' in blend_deploy_config.json`);
-        }
-      }
-    }
-  }
-}
+const FIELDS = [
+  "name",
+  "keeper",
+  "asset",
+  "asset_symbol",
+  "reward_threshold",
+  "blend_pool_address",
+  "blend_pool_name",
+] as const satisfies readonly (keyof BlendStrategy)[];
 
-async function loadAdminAccount(horizonRpc: any, admin: any) {
-  return await horizonRpc.loadAccount(admin.publicKey())
-  .catch((e: any) => {
-    if (e.response && e.response.status === 404) {
-        console.error("Account not found. Please check that the public key has enough funds.");
-        throw new Error("Account not found");
-      } else {
-        console.error("An unexpected error occurred:", e);
-        throw e;
-      }
-    })
-    .then((account: any) => {
-      return account;
-    });
-  }
-  
-export function getNativeBalance(account: any): Array<{ asset_type: string; balance: string; [key: string]: any }> {
-  return account.balances.filter((item: { asset_type: string; balance: string; [key: string]: any }) => item.asset_type == "native");
-}
+const MIN_XLM_BALANCE = 35_0000000n;
 
-function getBalanceInStroops(balance: string): bigint {
-  const [whole, decimal] = balance.split(".");
-  const decimalPart = decimal.padEnd(7, "0").slice(0, 7); // Ensure exactly 7 decimal places
-  return BigInt(whole + decimalPart);
-}
-
-function constructBlendStrategyArgs(strategy: any): xdr.ScVal[] {
-  const initArgs = xdr.ScVal.scvVec([
-    new Address(strategy.blend_pool_address).toScVal(), // blend_pool_address: The address of the Blend pool where assets are deposited
-    new Address(BLEND_TOKEN).toScVal(), // blend_token: The address of the reward token (e.g., BLND) issued by the Blend pool
-    new Address(SOROSWAP_ROUTER).toScVal(), // soroswap_router: The address of the Soroswap AMM router for asset swaps
-    nativeToScVal(40, { type: "i128" }), // reward_threshold: The minimum reward amount that triggers reinvestment
-    new Address(strategy.keeper).toScVal() // keeper: The address of the keeper that can call the harvest function
-  ]);
-
-  return [
-    new Address(strategy.asset).toScVal(), // asset: The asset to be managed by the strategy (XLM or USDC)
-    initArgs
-  ];
-}
-
-async function calculateDepositAmount(
-  blendPoolAddress: string,
-  asset: string,
-  admin: any
-): Promise<bigint> {
-  const reserves = await invokeCustomContract(
-    blendPoolAddress,
-    "get_reserve",
-    [
-      new Address(asset).toScVal(),
-    ],
-    admin,
-    true
+function loadStrategies(network: string, symbol: string, pool?: string): BlendStrategy[] {
+  const file = JSON.parse(readFileSync(new URL("./blend_deploy_config.json", import.meta.url), "utf8"));
+  const all: BlendStrategy[] = file[network]?.strategies ?? [];
+  all.forEach((strategy, i) => {
+    const missing = FIELDS.filter((field) => !strategy[field]);
+    if (missing.length > 0) throw new Error(`blend_deploy_config.json: ${network}[${i}] is missing ${missing.join(", ")}`);
+  });
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const chosen = all.filter(
+    (strategy) =>
+      (symbol === "all" || same(strategy.asset_symbol, symbol)) && (!pool || same(strategy.blend_pool_name, pool))
   );
-  const reservesData = scValToNative(reserves.result.retval);
-  const b_rate: bigint = reservesData.data.b_rate;
-  
-  return b_rate * 1001n / 1000000000000n + 1n;
+  if (chosen.length === 0) throw new Error(`blend_deploy_config.json has no ${symbol} ${pool ?? ""} strategy on ${network}`);
+  return chosen;
 }
 
-async function getAssetBalance(admin: Keypair, asset: string): Promise<bigint> {
-  const balanceResult = await invokeCustomContract(
-    asset,
-    "balance",
-    [
-      new Address(admin.publicKey()).toScVal(),
-    ],
-    admin,
-    true
-  )
-  const balanceData = scValToNative(balanceResult.result.retval);
-  return balanceData;
-}
+const strategyKey = ({ asset_symbol, name, blend_pool_name }: BlendStrategy) =>
+  `${asset_symbol.toLowerCase()}_blend_${name}_${blend_pool_name}_strategy`;
 
-export async function deployBlendStrategy(addressBook: AddressBook, asset_symbol?: string) {
-  if (network == "standalone") {
-    console.log("Blend Strategy can only be tested in testnet or mainnet");
-    console.log("Since it requires Blend protocol to be deployed");
-    return;
+await runScript(async () => {
+  const { network, admin, xlm } = config();
+  const [, symbol, pool] = positionals;
+  if (!symbol) throw new Error("Pass an asset symbol from blend_deploy_config.json, or 'all'");
+  const strategies = loadStrategies(network, symbol, pool);
+  const addressBook = AddressBook.loadFromFile(network);
+  const deployer = admin.publicKey();
+  await ensureFunded(deployer);
+
+  // Check every balance before the first transaction.
+  const require = (ok: boolean, message: string) => {
+    if (ok) return;
+    if (!DRY_RUN) throw new Error(message);
+    console.log(`WARNING: ${message}`);
   };
-  if (network != "mainnet") await airdropAccount(loadedConfig.admin);
-  
-  const blendDeployConfig = loadBlendDeployConfig();
-  checkBlendDeployConfigFormat(blendDeployConfig);
-
-  let account = await loadAdminAccount(loadedConfig.horizonRpc, loadedConfig.admin);
-
-  console.log("publicKey", loadedConfig.admin.publicKey());
-  let balance = getNativeBalance(account);
-  console.log("Current Admin account balance:", balance[0].balance);
-  // Convert balance string to BigInt with 7 decimal places
-  const balanceInStroops = getBalanceInStroops(balance[0].balance);
-  // Check if we have enough balance to deploy the strategy, and the first amount
-  if (balanceInStroops < 350000000n) {
-    console.log("Not enough balance to deploy the strategy");
-    return;
-  }
-  let strategies = blendDeployConfig[network].strategies;
-  if (asset_symbol) {
-    strategies = strategies.filter(
-      (s: any) => s.asset_symbol.toUpperCase() === asset_symbol.toUpperCase()
-    );
-    if (strategies.length === 0) {
-      console.error(`No strategies found for asset: ${asset_symbol}`);
-      return;
-    }
-  }
-
+  const xlmBalance = await getTokenBalance(xlm, deployer);
+  require(xlmBalance >= MIN_XLM_BALANCE, `${deployer} needs 35 XLM and has ${Number(xlmBalance) / 1e7}`);
+  const needed = new Map<string, bigint>();
   for (const strategy of strategies) {
-    const depositAmount = await calculateDepositAmount(
-      strategy.blend_pool_address,
-      strategy.asset,
-      loadedConfig.admin
-    );
-
-    const assetBalance = await getAssetBalance(loadedConfig.admin, strategy.asset);
-    console.log('🚀 ~ getAssetBalance ~ assetBalance:', assetBalance);
-    if (assetBalance < depositAmount) {
-      console.log(`Not enough balance of ${strategy.asset_symbol} to make the first deposit for strategy ${strategy.name} (pool: ${strategy.blend_pool_name})`);
-      console.log(`Required: ${depositAmount}, Available: ${assetBalance}`);
-      return;
-    }
+    needed.set(strategy.asset, (needed.get(strategy.asset) ?? 0n) + (await firstDepositAmount(strategy.blend_pool_address, strategy.asset)));
+  }
+  for (const [asset, amount] of needed) {
+    const balance = await getTokenBalance(asset, deployer);
+    require(balance >= amount, `${deployer} needs ${amount} stroops of ${asset} for the first deposits and has ${balance}`);
   }
 
-
-
-  console.log("-------------------------------------------------------");
-  console.log("Deploying Blend Strategy");
-  console.log("-------------------------------------------------------");
-  if (blendDeployConfig[network].install_contract == "true") {
-    await installContract("blend_strategy", addressBook, loadedConfig.admin);
-  }
-
-
+  await installContract("blend_strategy", addressBook, admin);
   for (const strategy of strategies) {
-    const args = constructBlendStrategyArgs(strategy);
-    
-    let contractKey = `${strategy.asset_symbol.toLowerCase()}_blend_${strategy.name}_${strategy.blend_pool_name}_strategy`
-    await deployContract(
-      contractKey,
-      "blend_strategy",
-      addressBook,
-      args,
-      loadedConfig.admin
-    );
-
-    // We need to  get how much is the deposit amount
-    // To do that we need to get the b_rate from the reserves of the blend pool
-
-    const depositAmount = await calculateDepositAmount(
-      strategy.blend_pool_address,
-      strategy.asset,
-      loadedConfig.admin
-    );
-
-    // Deposit 2000 stroops to the strategy
-    // We need the first depositor to deposit at least 1001 stroops
-    // But since optimal deposit amount may reduce the amount of stroops,
-    // we deposit 2000 to ensure we're above the minimum threshold
-
-    await invokeContract(
-      contractKey,
-      addressBook,
-      "deposit",
-      [
-        nativeToScVal(depositAmount, { type: "i128" }),
-        new Address(loadedConfig.admin.publicKey()).toScVal(),
-      ],
-      loadedConfig.admin
-    );
-    
+    const key = strategyKey(strategy);
+    console.log(`${key}: pool ${strategy.blend_pool_address}, keeper ${strategy.keeper}`);
+    const args = [
+      new Address(strategy.asset).toScVal(),
+      blendInitArgs(strategy.blend_pool_address, BigInt(strategy.reward_threshold), strategy.keeper),
+    ];
+    const contractId = await deployContract(key, "blend_strategy", addressBook, args, admin);
+    if (!DRY_RUN) await makeFirstDeposit(contractId, strategy.blend_pool_address, strategy.asset, admin);
   }
-  
-}
-
-try {
-  await deployBlendStrategy(addressBook, asset);
-} catch (e) {
-  console.error(e);
-}
-addressBook.writeToFile();
+});

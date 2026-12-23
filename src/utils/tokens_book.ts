@@ -1,3 +1,6 @@
+/**
+ * Reads and writes a list of test tokens. No script uses it any more.
+ */
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";

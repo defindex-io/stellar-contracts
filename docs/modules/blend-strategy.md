@@ -38,7 +38,7 @@ The production strategy. It supplies one underlying asset to one Blend V2 pool, 
 - **Vault**: implements `DeFindexStrategyTrait`; `deposit`/`withdraw` return the caller's post-operation balance in underlying, as the vault's report math requires.
 - **Blend V2 pool**: client generated from the vendored `strategies/external_wasms/blend/pool.wasm` (provenance in that folder's README). Calls `get_reserve`, `get_positions`, `submit`, `claim`. Supply pre-authorizes exactly one underlying `transfer` to the pool.
 - **Soroswap router**: invoked by symbol (`router_pair_for`, `swap_exact_tokens_for_tokens`) with a single pre-authorized transfer to the pair; failures map to `SoroswapPairError` / `InternalSwapError`.
-- **Deploy tooling**: the TypeScript Blend deploy hardcodes `reward_threshold` to 40 and ignores the config file's value; `bash/deploy-blend-strategy.sh` takes it as an argument. See [`deploy-tooling.md`](deploy-tooling.md).
+- **Deploy tooling**: `deploy-blend` takes `reward_threshold` from `blend_deploy_config.json`, `deploy-strategies` always uses 40, and `bash/deploy-blend-strategy.sh` takes it as an argument. See [`deploy-tooling.md`](deploy-tooling.md).
 
 ## Testing
 

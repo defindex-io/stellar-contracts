@@ -1,40 +1,36 @@
-import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { config } from "../utils/env_config.js";
-import { invokeContract } from "../utils/contract.js";
-import { green } from "../tests/common.js";
+/**
+ * Harvests a Blend strategy: claims its BLND, sells it on Soroswap and reinvests the result.
+ *
+ *   yarn harvest-blend <network> <strategy key or address> <minimum output, in stroops of the asset>
+ *
+ * Needs: BLEND_KEEPER_SECRET_KEY, the keeper the strategy was deployed with.
+ * Mainnet only simulates unless you pass --send.
+ */
+import { Address, xdr } from "@stellar/stellar-sdk";
 import { AddressBook } from "../utils/address_book.js";
-const network = process.argv[2];
-const asset = process.argv[3];
-const allowedAssets = ["XLM", "USDC"];
-if (!asset || !allowedAssets.includes(asset.toUpperCase())) {
-  console.log("Please provide a valid asset symbol");
-  console.log("Allowed assets are: \n - XLM \n - USDC");
-  process.exit(1);
-}
-const addressBook = AddressBook.loadFromFile(network);
+import { positionals, runScript } from "../utils/cli.js";
+import { callContract } from "../utils/contract.js";
+import { config } from "../utils/env_config.js";
 
-const harvest = async () => {
-  try {
-    const blend_keeper = config(network).getUser('BLEND_KEEPER_SECRET_KEY');
-    const data = nativeToScVal(null)
-    const harvestParams: xdr.ScVal[] = [
-      new Address(blend_keeper.publicKey()).toScVal(),
-      data
-    ]
-    const harvestResult = await invokeContract(
-      `${asset.toLowerCase()}_blend_strategy`,
-      addressBook,
-      'harvest',
-      harvestParams,
-      blend_keeper,
-      false
-    );
-    console.log(green, "Harvest result:", harvestResult.status);
-    const harvestResultValue = scValToNative(harvestResult.returnValue);
-    console.log("Harvest result value:", harvestResultValue);
-  } catch (error: any) {
-    console.error("Error in harvest:", error);
-  }
+/** `harvest` reads its minimum output as a 16-byte big-endian i128. */
+export function encodeMinimumOutput(amount: bigint): xdr.ScVal {
+  return xdr.ScVal.scvBytes(Buffer.from(amount.toString(16).padStart(32, "0"), "hex"));
 }
 
-await harvest();
+if (process.argv[1]?.endsWith("harvest_blend.ts")) {
+  await runScript(async () => {
+    const loadedConfig = config();
+    const { network } = loadedConfig;
+    const [, strategy, minimum] = positionals;
+    if (!strategy) throw new Error("Pass a strategy key or address");
+    if (!/^\d+$/.test(minimum ?? "")) throw new Error("Pass the least amount of the asset to accept for the BLND");
+    const folder = network === "mainnet" ? "public" : ".soroban";
+    const contractId = /^C[A-Z2-7]{55}$/.test(strategy)
+      ? strategy
+      : AddressBook.loadFromFile(network, folder).getContractId(strategy);
+    const keeper = loadedConfig.getUser("BLEND_KEEPER_SECRET_KEY");
+    const args = [new Address(keeper.publicKey()).toScVal(), encodeMinimumOutput(BigInt(minimum))];
+    const { hash } = await callContract(contractId, "harvest", args, keeper);
+    console.log(`Harvested ${contractId} ${hash}`);
+  });
+}

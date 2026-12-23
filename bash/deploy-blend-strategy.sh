@@ -45,7 +45,7 @@ readonly DEFAULT_REWARD_THRESHOLD="40"
 readonly DEFAULT_KEEPER="GC7LSNNCRW4PNLLHIXE53RB7N5BKSQVXTGWYHIYBA7LAWY7XYPC4JGCP"
 
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly CONTRACTS_JSON="$SCRIPT_DIR/../../../public/mainnet.contracts.json"
+readonly CONTRACTS_JSON="$SCRIPT_DIR/../public/mainnet.contracts.json"
 
 # --- Helpers ---
 

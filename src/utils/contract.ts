@@ -1,387 +1,159 @@
-import {
-  Address,
-  Asset,
-  Contract,
-  Keypair,
-  Operation,
-  StrKey,
-  TimeoutInfinite,
-  TransactionBuilder,
-  hash,
-  scValToNative,
-  xdr,
-} from "@stellar/stellar-sdk";
-import { randomBytes } from "crypto";
-import { readFileSync } from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import { Address, Asset, Contract, Keypair, Operation, StrKey, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { AddressBook } from "./address_book.js";
-import { config } from "./env_config.js";
-import { createTxBuilder, invoke, invokeTransaction } from "./tx.js";
+import { DRY_RUN, hasFlag } from "./cli.js";
+import { config, REPO_ROOT } from "./env_config.js";
+import { invoke, read, sendClassic, SentResult, TransactionError } from "./tx.js";
 
-// Relative paths from __dirname
-const CONTRACT_REL_PATH: object = {
-  defindex_vault:
-    "../../target/wasm32v1-none/release/defindex_vault.optimized.wasm",
-  defindex_factory:
-    "../../target/wasm32v1-none/release/defindex_factory.optimized.wasm",
-  soroswap_adapter:
-    "../../target/wasm32v1-none/release/soroswap_adapter.optimized.wasm",
-  hodl_strategy:
-    "../../target/wasm32v1-none/release/hodl_strategy.optimized.wasm",
-  blend_strategy:
-    "../../target/wasm32v1-none/release/blend_strategy.optimized.wasm",
-  fixed_apr_strategy:
-    "../../target/wasm32v1-none/release/fixed_apr_strategy.optimized.wasm",
+const loadedConfig = config();
+
+export const explorerLink = (address: string) =>
+  `https://stellar.expert/explorer/${loadedConfig.network === "mainnet" ? "public" : loadedConfig.network}/contract/${address}`;
+
+const readLocalWasm = (wasmKey: string): Buffer => {
+  const path = `target/wasm32v1-none/release/${wasmKey}.optimized.wasm`;
+  try {
+    return readFileSync(REPO_ROOT + path);
+  } catch {
+    throw new Error(`${path} does not exist. Run 'make build' first.`);
+  }
 };
 
-const network = process.argv[2];
-const loadedConfig = config(network);
+/** Hash of the WASM `make build` left in `target/`. */
+export const hashLocalWasm = (wasmKey: string) => Buffer.from(hash(readLocalWasm(wasmKey))).toString("hex");
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-export async function installContract(
-  wasmKey: string,
-  addressBook: AddressBook,
-  source: Keypair
-) {
-  const contractWasm = readFileSync(
-    path.join(__dirname, CONTRACT_REL_PATH[wasmKey as keyof object])
-  );
-  const wasmHash = hash(contractWasm);
-  addressBook.setWasmHash(wasmKey, xdr.encodeBytes(wasmHash, "hex"));
-  console.log("Installing:", wasmKey, xdr.encodeBytes(wasmHash, "hex"));
-  const op = Operation.invokeHostFunction({
-    func: xdr.HostFunction.hostFunctionTypeUploadContractWasm(contractWasm),
-    auth: [],
-  });
-  addressBook.writeToFile();
-  try { 
-    const result = await invoke(op, source, false);
-    if (result.status == 'ERROR'){
-      console.log("Error installing contract:", result.errorResult.result);
-      throw new Error("Error installing contract");
-    }
-
-  } catch (error:any) {
-    throw new Error(error);
-  }
-  
+async function isInstalled(wasmHash: Buffer): Promise<boolean> {
+  const key = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: wasmHash }));
+  return (await loadedConfig.rpc.getLedgerEntries(key)).entries.length > 0;
 }
 
+/**
+ * Makes the WASM of a contract available on the network and records its hash.
+ *
+ * Mainnet uses the hash published in `public/`. `--new-wasm` uploads the local build instead.
+ */
+export async function installContract(wasmKey: string, addressBook: AddressBook, source: Keypair): Promise<string> {
+  if (loadedConfig.network === "mainnet" && !hasFlag("new-wasm")) {
+    const published = AddressBook.loadFromFile("mainnet", "public").getWasmHash(wasmKey);
+    if (!(await isInstalled(Buffer.from(published, "hex")))) {
+      throw new Error(`The published WASM of ${wasmKey} (${published}) is not on the network`);
+    }
+    console.log(`${wasmKey}: using the published WASM ${published}`);
+    addressBook.setWasmHash(wasmKey, published);
+    return published;
+  }
+
+  const wasm = readLocalWasm(wasmKey);
+  const wasmHash = Buffer.from(hash(wasm));
+  const hex = wasmHash.toString("hex");
+  if (await isInstalled(wasmHash)) {
+    console.log(`${wasmKey}: ${hex} is already installed`);
+  } else {
+    console.log(`${wasmKey}: installing ${hex}`);
+    await invoke(
+      Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeUploadContractWasm(wasm), auth: [] }),
+      source
+    );
+  }
+  addressBook.setWasmHash(wasmKey, hex);
+  addressBook.writeToFile();
+  return hex;
+}
+
+/** Deploys an installed WASM. The address is recorded only once the network confirmed it. */
 export async function deployContract(
   contractKey: string,
   wasmKey: string,
   addressBook: AddressBook,
   args: xdr.ScVal[],
   source: Keypair
-) {
-  const contractIdSalt = randomBytes(32);
-  const networkId = hash(Buffer.from(loadedConfig.passphrase));
-  const contractIdPreimage =
-    xdr.ContractIdPreimage.contractIdPreimageFromAddress(
-      new xdr.ContractIdPreimageFromAddress({
-        address: Address.fromString(source.publicKey()).toScAddress(),
-        salt: contractIdSalt,
-      })
-    );
-
-  const hashIdPreimage = xdr.HashIdPreimage.envelopeTypeContractId(
-    new xdr.HashIdPreimageContractId({
-      networkId: networkId,
-      contractIdPreimage: contractIdPreimage,
+): Promise<string> {
+  const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+    new xdr.ContractIdPreimageFromAddress({
+      address: Address.fromString(source.publicKey()).toScAddress(),
+      salt: randomBytes(32),
     })
   );
-  console.log("Deploying WASM", wasmKey, "for", contractKey);
-  const contractId = StrKey.encodeContract(hash(hashIdPreimage.toXdr()));
-  addressBook.setContractId(contractKey, contractId);
   const wasmHash = Buffer.from(addressBook.getWasmHash(wasmKey), "hex");
-
-  const deployFunction = xdr.HostFunction.hostFunctionTypeCreateContractV2(
-    new xdr.CreateContractArgsV2({
-      contractIdPreimage,
-      executable: xdr.ContractExecutable.contractExecutableWasm(wasmHash),
-      constructorArgs: args,
-    })
-  );
-
-  addressBook.writeToFile();
-  await invoke(
-    Operation.invokeHostFunction({
-      func: deployFunction,
-      auth: [],
-    }),
-    source,
-    false
-  );
-}
-
-export async function invokeContract(
-  contractKey: string,
-  addressBook: AddressBook,
-  method: string,
-  params: xdr.ScVal[],
-  source: Keypair,
-  simulation?: boolean
-) {
-  console.log("Invoking contract: ", contractKey, " with method: ", method);
-  const contractAddress = addressBook.getContractId(contractKey);
-  console.log("🚀 « contractAddress:", contractAddress);
-  const contractInstance = new Contract(contractAddress);
-
-  const contractOperation = contractInstance.call(method, ...params);
-  return await invoke(contractOperation, source, simulation ?? false);
-}
-
-export async function invokeCustomContract(
-  contractId: string,
-  method: string,
-  params: xdr.ScVal[],
-  source: Keypair,
-  simulation?: boolean
-) {
-  console.log("Invoking contract: ", contractId, " with method: ", method);
-  const contractInstance = new Contract(contractId);
-
-  const contractOperation = contractInstance.call(method, ...params);
-  return await invoke(contractOperation, source, simulation ?? false);
-}
-
-export async function deployStellarAsset(asset: Asset, source: Keypair) {
-  const xdrAsset = asset.toXdrObject();
-  const networkId = hash(Buffer.from(loadedConfig.passphrase));
-  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
-    new xdr.HashIdPreimageContractId({
-      networkId: networkId,
-      contractIdPreimage:
-        xdr.ContractIdPreimage.contractIdPreimageFromAsset(xdrAsset),
-    })
-  );
-  const contractId = StrKey.encodeContract(hash(preimage.toXdr()));
-  console.log("🚀 « deployed Stellar Asset:", contractId);
-
-  const deployFunction = xdr.HostFunction.hostFunctionTypeCreateContract(
-    new xdr.CreateContractArgs({
-      contractIdPreimage:
-        xdr.ContractIdPreimage.contractIdPreimageFromAsset(xdrAsset),
-      executable: xdr.ContractExecutable.contractExecutableStellarAsset(),
-    })
-  );
-  return await invoke(
-    Operation.invokeHostFunction({
-      func: deployFunction,
-      auth: [],
-    }),
-    source,
-    false
-  );
-}
-
-export async function bumpContractInstance(
-  contractKey: string,
-  addressBook: AddressBook,
-  source: Keypair
-) {
-  const address = Address.fromString(addressBook.getContractId(contractKey));
-  console.log("bumping contract instance: ", address.toString());
-  const contractInstanceXDR = xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: address.toScAddress(),
-      key: xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: xdr.ContractDataDurability.persistent,
-    })
-  );
-  const bumpTransactionData = new xdr.SorobanTransactionData({
-    resources: new xdr.SorobanResources({
-      footprint: new xdr.LedgerFootprint({
-        readOnly: [contractInstanceXDR],
-        readWrite: [],
-      }),
-      instructions: 0,
-      diskReadBytes: 0,
-      writeBytes: 0,
-    }),
-    resourceFee: xdr.Int64.fromString("0"),
-    ext: xdr.SorobanTransactionDataExt.v0(),
-  });
-
-  const txBuilder = await createTxBuilder(source);
-  txBuilder.addOperation(Operation.extendFootprintTtl({ extendTo: 535670 })); // 1 year
-  txBuilder.setSorobanData(bumpTransactionData);
-  const result = await invokeTransaction(txBuilder.build(), source, false);
-  //@ts-ignore
-  console.log(result.status, "\n");
-}
-
-export async function bumpContractCode(
-  wasmKey: string,
-  addressBook: AddressBook,
-  source: Keypair
-) {
-  console.log("bumping contract code: ", wasmKey);
-  const wasmHash = Buffer.from(addressBook.getWasmHash(wasmKey), "hex");
-  const contractCodeXDR = xdr.LedgerKey.contractCode(
-    new xdr.LedgerKeyContractCode({
-      hash: wasmHash,
-    })
-  );
-  const bumpTransactionData = new xdr.SorobanTransactionData({
-    resources: new xdr.SorobanResources({
-      footprint: new xdr.LedgerFootprint({
-        readOnly: [contractCodeXDR],
-        readWrite: [],
-      }),
-      instructions: 0,
-      diskReadBytes: 0,
-      writeBytes: 0,
-    }),
-    resourceFee: xdr.Int64.fromString("0"),
-    ext: xdr.SorobanTransactionDataExt.v0(),
-  });
-
-  const txBuilder = await createTxBuilder(source);
-  txBuilder.addOperation(Operation.extendFootprintTtl({ extendTo: 535670 })); // 1 year
-  txBuilder.setSorobanData(bumpTransactionData);
-  const result = await invokeTransaction(txBuilder.build(), source, false);
-  //@ts-ignore
-  console.log(result.status, "\n");
-}
-
-export async function airdropAccount(user: Keypair) {
-  try {
-    console.log("Start funding");
-    await loadedConfig.rpc.requestAirdrop(
-      user.publicKey(),
-      loadedConfig.friendbot
-    );
-    console.log("Funded: ", user.publicKey());
-  } catch (e) {
-    console.log(user.publicKey(), " already funded");
+  if (DRY_RUN && !(await isInstalled(wasmHash))) {
+    console.log(`${contractKey}: would deploy, but it cannot be simulated until ${wasmKey} is installed`);
+    return "";
   }
-}
-
-export async function airdropAddress(user: string) {
-  try {
-    console.log("Start funding");
-    await loadedConfig.rpc.requestAirdrop(
-      user,
-      loadedConfig.friendbot
-    );
-    console.log("Funded: ", user);
-  } catch (e) {
-    console.log(user, " already funded");
-  }
-}
-
-export async function deploySorobanToken(
-  wasmKey: string,
-  addressBook: AddressBook,
-  source: Keypair
-) {
-  const contractIdSalt = randomBytes(32);
-  const networkId = hash(Buffer.from(loadedConfig.passphrase));
-  const contractIdPreimage =
-    xdr.ContractIdPreimage.contractIdPreimageFromAddress(
-      new xdr.ContractIdPreimageFromAddress({
-        address: Address.fromString(source.publicKey()).toScAddress(),
-        salt: contractIdSalt,
-      })
-    );
-
-  const hashIdPreimage = xdr.HashIdPreimage.envelopeTypeContractId(
-    new xdr.HashIdPreimageContractId({
-      networkId: networkId,
-      contractIdPreimage: contractIdPreimage,
-    })
-  );
-  const contractId = StrKey.encodeContract(hash(hashIdPreimage.toXdr()));
-  const wasmHash = Buffer.from(addressBook.getWasmHash(wasmKey), "hex");
-
-  const deployFunction = xdr.HostFunction.hostFunctionTypeCreateContract(
-    new xdr.CreateContractArgs({
-      contractIdPreimage: contractIdPreimage,
-      executable: xdr.ContractExecutable.contractExecutableWasm(wasmHash),
-    })
-  );
-
-  // addressBook.writeToFile();
-  const result = await invoke(
+  const { returnValue } = await invoke(
     Operation.invokeHostFunction({
-      func: deployFunction,
+      func: xdr.HostFunction.hostFunctionTypeCreateContractV2(
+        new xdr.CreateContractArgsV2({
+          contractIdPreimage,
+          executable: xdr.ContractExecutable.contractExecutableWasm(wasmHash),
+          constructorArgs: args,
+        })
+      ),
       auth: [],
     }),
-    source,
-    false
+    source
   );
-
-  if (result) {
+  const contractId: string = scValToNative(returnValue);
+  if (DRY_RUN) {
+    console.log(`${contractKey}: would deploy, the address is assigned when it is sent`);
     return contractId;
   }
+  addressBook.setContractId(contractKey, contractId);
+  addressBook.writeToFile();
+  console.log(`${contractKey}: ${contractId}\n  ${explorerLink(contractId)}`);
+  return contractId;
 }
 
-export async function getTokenBalance(
-  contractId: string,
-  from: string,
-  source: Keypair
-) {
-  const tokenContract = new Contract(contractId);
-  const op = tokenContract.call("balance", new Address(from).toScVal());
+/** Calls a contract function and sends it. Throws `TransactionError` unless it succeeded. */
+export const callContract = (contractId: string, method: string, params: xdr.ScVal[], source: Keypair): Promise<SentResult> =>
+  invoke(new Contract(contractId).call(method, ...params), source);
 
-  const result = await invoke(op, source, true);
-  const parsedResult = scValToNative(result.result.retval).toString();
-
-  if (!parsedResult) {
-    throw new Error("The operation has no result.");
-  }
-  if (parsedResult == 0) {
-    return parsedResult;
-  }
-  const resultNumber = parseInt(parsedResult.slice(0, -1));
-  return resultNumber;
+/** Reads a contract function through a simulation: free, unsigned, nothing is sent. */
+export async function readContract<T = unknown>(contractId: string, method: string, params: xdr.ScVal[] = []): Promise<T> {
+  const { result } = await read(new Contract(contractId).call(method, ...params));
+  return scValToNative(result.retval) as T;
 }
 
-/**
- * Sets a trustline for a token on the Stellar network.
- * @param {Object} options - The options object.
- * @param {string} options.tokenSymbol - The symbol of the token.
- * @param {Keypair} options.source - The source keypair for the transaction.
- * @returns {Promise<StellarSdk.TransactionResponse>} A promise that resolves with the transaction response.
- * @throws {Error} Throws an error if there is no active chain, no sorobanServer connected, or if network passphrase is missing.
- */
-export async function setBlendTrustline({
-  source,
-  tokenSymbol,
-}: {
-  source: Keypair
-  tokenSymbol: string
-}) {
-  let tokenAdmin = loadedConfig.getUser("BLEND_DEPLOYER_SECRET_KEY");
-  let account = await loadedConfig.rpc.getAccount(source.publicKey());
-  const operation = Operation.changeTrust({
-    source: source.publicKey(),
-    asset: new Asset(tokenSymbol, tokenAdmin.publicKey()),
-  })
+/** Errors of the Stellar asset contract for an account, or a trustline, that does not exist. */
+const NO_BALANCE = [6, 13];
 
-  const txn = new TransactionBuilder(account, {
-    fee: '100',
-    timebounds: { minTime: 0, maxTime: 0 },
-    networkPassphrase: loadedConfig.passphrase,
-  })
-    .addOperation(operation)
-    .setTimeout(TimeoutInfinite)
-    .build()
-
-  txn.sign(source);
-  
+export async function getTokenBalance(token: string, owner: string): Promise<bigint> {
   try {
-    const submitted_transaction = await loadedConfig.horizonRpc.submitTransaction(txn);
-    if(submitted_transaction.successful){
-      console.log("Trustline set successfully");
-    } else {
-      throw submitted_transaction;
-    }
+    return await readContract<bigint>(token, "balance", [new Address(owner).toScVal()]);
   } catch (error) {
-    console.log("Error setting trustline:", error);
+    if (error instanceof TransactionError && NO_BALANCE.includes(error.code!)) return 0n;
+    throw error;
   }
+}
+
+/** Hash of the WASM a deployed contract is running. */
+export async function getContractWasmHash(contractId: string): Promise<string> {
+  const { entries } = await loadedConfig.rpc.getLedgerEntries(new Contract(contractId).getFootprint());
+  if (entries.length === 0) throw new Error(`${contractId} does not exist on ${loadedConfig.network}`);
+  const data = entries[0].val;
+  if (data.type === "contractData" && data.contractData.val.type === "scvContractInstance") {
+    const { executable } = data.contractData.val.instance;
+    if (executable.type === "contractExecutableWasm") return Buffer.from(executable.wasmHash.value).toString("hex");
+  }
+  throw new Error(`${contractId} is not a WASM contract`);
+}
+
+/** Funds an account with friendbot if it does not exist yet. Does nothing on mainnet. */
+export async function ensureFunded(publicKey: string) {
+  if (loadedConfig.network === "mainnet" || DRY_RUN || StrKey.isValidContract(publicKey)) return;
+  try {
+    await loadedConfig.rpc.getAccount(publicKey);
+  } catch {
+    await loadedConfig.rpc.requestAirdrop(publicKey, loadedConfig.friendbot);
+    console.log("Funded with friendbot:", publicKey);
+  }
+}
+
+/** Lets an account hold a classic asset, given the address of the asset's contract. */
+export async function ensureTrustline(token: string, owner: Keypair) {
+  const [code, issuer] = (await readContract<string>(token, "name")).split(":");
+  if (!issuer) return; // XLM
+  const { balances } = await loadedConfig.horizonRpc.loadAccount(owner.publicKey());
+  const exists = balances.some((line) => "asset_issuer" in line && line.asset_code === code && line.asset_issuer === issuer);
+  if (!exists) await sendClassic([Operation.changeTrust({ asset: new Asset(code, issuer) })], owner);
 }

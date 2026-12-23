@@ -1,3 +1,7 @@
+/**
+ * Prints new random key pairs. The secret keys go to the terminal: never use them on mainnet.
+ * setup-testnet creates the accounts of the tests by itself, so they do not need this.
+ */
 import { Keypair } from '@stellar/stellar-sdk';
 
 /**
