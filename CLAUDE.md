@@ -11,12 +11,13 @@ It consumes the Soroswap router (swaps and reward compounding), Blend V2 pools (
 
 ## Workspace layout
 
-Cargo workspace members: `common`, `strategies/*`, `vault`, `factory`, `integration-test` (`Cargo.toml:2`). `strategies/external_wasms` is excluded (`Cargo.toml:4`).
+Cargo workspace members: `common`, `strategies/*`, `strategies_registry`, `vault`, `factory`, `integration-test` (`Cargo.toml:2`). `strategies/external_wasms` is excluded (`Cargo.toml:4`).
 
 | Path | What |
 |---|---|
 | `vault/` | The vault contract. Most protocol logic. |
 | `factory/` | Vault factory. |
+| `strategies_registry/` | The list of strategies that vaults can add. |
 | `strategies/core/` | The published strategy interface crate. |
 | `strategies/blend/` | Production Blend strategy. |
 | `strategies/{hodl,unsafe_hodl,fixed_apr,soroswap,xycloans}/` | Test fixtures and prototypes, not production. |
@@ -32,7 +33,7 @@ Cargo workspace members: `common`, `strategies/*`, `vault`, `factory`, `integrat
 
 Needs a Rust toolchain with the `wasm32v1-none` target and the `stellar` CLI on PATH.
 
-- `make build` from the repo root builds `strategies vault factory integration-test` in order (`Makefile:1`, `:7`). Each crate runs `cargo build --target wasm32v1-none --release` then `stellar contract optimize` (`vault/Makefile:8`).
+- `make build` from the repo root builds `strategies strategies_registry vault factory integration-test` in order (`Makefile:1`, `:7`). Each crate runs `cargo build --target wasm32v1-none --release` then `stellar contract optimize` (`vault/Makefile:8`).
 - `make test` builds first, then runs `cargo test` per subdir (`Makefile:12`). The build is **mandatory**: unit and integration tests `contractimport!` the optimized WASM from `target/wasm32v1-none/release/` (`vault/src/test.rs:17`, `integration-test/src/vault.rs:3`).
 - `make fmt` runs `cargo fmt --all --check` per subdir (`Makefile:17`).
 - Deploy scripts (`package.json:5`-`:19`), each taking `<network>` as the first CLI arg: `deploy-factory`, `deploy-blend`, `deploy-strategies`, `deploy-vault`, `multi-deploy-blend`, `publish-addresses`. On-chain smoke tests: `yarn test <network> -a` (flags at `src/tests/mainTest.ts:137`).
@@ -52,7 +53,7 @@ Needs a Rust toolchain with the `wasm32v1-none` target and the `stellar` CLI on 
 
 - Contract error codes overlap across contracts: vault `ContractError` uses 100-202 (`vault/src/error.rs:7`), `StrategyError` 401-455 (`strategies/core/src/error.rs:6`), `FactoryError` 401-406 (`factory/src/error.rs:6`). Disambiguate by the emitting contract.
 - `get_asset_amounts_per_shares` and any path calling `fetch_total_managed_funds(&e, true)` mutate reports and lock fees. Reads are not free or pure (`vault/src/lib.rs:594`).
-- Vault assets, strategies, protocol fee receiver and upgradability are fixed at construction. There is no setter for any of them.
+- Vault assets, protocol fee receiver and upgradability are fixed at construction. Strategies can be added from the strategies registry and removed.
 - Blend `harvest` defaults to `amount_out_min = 0` when no `data` is passed (`strategies/blend/src/lib.rs:241`). Keepers must supply a 16-byte big-endian `i128`.
 - `unsafe_hodl_strategy` has its balance check commented out on purpose (`strategies/unsafe_hodl/src/balance.rs:40`). Test fixture only, never deploy it.
 - `src/publish_addresses.ts:16` and `bash/deploy-blend-strategy.sh:48` still use pre-split monorepo paths and do not resolve here.

@@ -15,6 +15,7 @@ A non-contract test crate that wires the real built WASM of factory, vault and s
 - `test/limits/rebalance.rs` is dead code: `mod rebalance;` is commented out in `test/limits/mod.rs`.
 - Test modules are gated with `#[allow(unused)]`, not `#[cfg(test)]`, and `lib.rs` sets `#![allow(clippy::all)]`, so lints catch little here.
 - `EnvTestUtils` hardcodes `protocol_version: 22` in `jump`, `jump_time` and `set_default_info`; update all three when moving past protocol 22. `jump` assumes 5 seconds per ledger.
+- `wasms/defindex_vault_ae3409a4.wasm` is the vault deployed on mainnet (`defindex_vault` in `public/mainnet.contracts.json`). `test/strategy_management.rs` upgrades from it.
 - Fixture struct names carry a typo (`VaultOneAseetHodlStrategy`, `VaultOneAseetFixedStrategy`); match it when importing.
 
 ## Contracts with other modules
@@ -25,4 +26,4 @@ A non-contract test crate that wires the real built WASM of factory, vault and s
 ## Testing
 
 - `make -C integration-test test` or `cargo test -p integration-test` after a workspace build.
-- Not covered here: the Soroswap and Xycloans prototypes, vault rebalance swaps (`vault/src/test/vault/router.rs`) and upgrades (`vault/src/test/vault/upgrade.rs`).
+- Not covered here: the Soroswap and Xycloans prototypes, vault rebalance swaps (`vault/src/test/vault/router.rs`) and upgrade authorization (`vault/src/test/vault/upgrade.rs`).

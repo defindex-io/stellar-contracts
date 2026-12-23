@@ -29,12 +29,12 @@ as idle in your NAV. Do not refund it to the vault. Blend refunds it, and the va
 the refund as a small loss on every deposit.
 
 The vault never sends zero or a negative amount (guards at `vault/src/investment.rs:116`,
-`vault/src/lib.rs:389`), but it does send **dust**: pro-rata remainders and small fee
-amounts. If you reject tiny deposits, you revert someone's vault deposit or rebalance.
+`vault/src/lib.rs:389`), but it does send **dust**: withdrawal remainders and small fee
+amounts. If you reject tiny deposits, someone's vault deposit stays idle or a rebalance reverts.
 
-Auto-invest on user deposit is split pro-rata to current strategy balances, and **skipped
-entirely while nothing is invested yet** (`vault/src/investment.rs:95`). A fresh vault only
-reaches your strategy through a manager's `rebalance` `Invest`.
+Auto-invest on user deposit goes entirely to the asset's **liquidity strategy**
+(`invest_in_liquidity_strategies`), which the Manager or Rebalance Manager sets. Any other
+strategy is only reached through a `rebalance` `Invest`.
 
 ## Withdraw: the vault does not check what arrived
 
@@ -43,10 +43,8 @@ User withdraw (`vault/src/lib.rs:350-405`):
 1. The vault burns the user's vault shares and computes the amount owed. `min_amounts_out`
    is checked against that amount **before** any strategy is touched.
 2. Idle funds are paid first.
-3. The remainder is split across strategies in listed order. Every strategy but the last
-   gets `floor(remaining * its_balance / invested)`. **The last strategy gets the exact
-   remainder** (`:376-387`), so it absorbs the rounding dust of the others: up to N-1 base
-   units more than its pro-rata share.
+3. The liquidity strategy pays next, then the others in listed order until the amount is
+   covered. Each one pays at most its balance net of the locked fee.
 4. Your `withdraw` is called with `to = the user`. The vault records the **requested**
    amount as paid. There is no balance check afterwards.
 
@@ -81,27 +79,23 @@ Per strategy the vault keeps `Report { prev_balance, gains_or_losses, locked_fee
   (`vault/src/lib.rs:1014`).
 - **Distribution** withdraws `locked_fee` from your strategy to the vault and pays the fee
   receivers (`vault/src/report.rs:189`), so fee time is a withdraw call too.
-- **Deposits overwrite.** `invest_in_strategy` assigns `gains_or_losses` with `=` instead of
-  adding (`vault/src/strategies.rs:172`). Gains recorded but not yet locked are lost from
-  fees when a manager invests.
+- **Deposits add.** Investing adds what your returned balance gained or lost since the last
+  report to `gains_or_losses` (`report_investment`).
 
-### The loss trap: `WrongLockedFees`
+### Losses below the locked fee
 
-If `balance(vault) < locked_fee`, `fetch_strategy_invested_funds` returns
-`WrongLockedFees` (113) (`vault/src/funds.rs:49-61`). That blocks deposit, withdraw,
-`rescue` and `Unwind` for the **whole vault** until the Manager calls `release_fees`.
-A strategy that can lose principal (bad debt, depeg, slippage on exit) can trigger this.
-Keep losses small and gradual, and tell the vault operator how losses can happen.
+If `balance(vault) < locked_fee`, the vault values the strategy at 0 and lowers the locked
+fee to that balance on the next deposit, withdraw, `rescue` or `Unwind`. Keep losses small and gradual, and tell the vault operator how losses can happen.
 
 ## When your call fails
 
-There is no error tolerance. Every failure reverts the vault operation.
+Every failure reverts the vault operation, except `deposit()` on a user deposit.
 
 | If this reverts | Blocked |
 |---|---|
-| `balance()` | Deposit and withdraw for **every asset in the vault**, `rescue`, `report`, `Unwind`. Pausing does not help: paused strategies are still queried. Strategies cannot be removed. Most vaults are not upgradable (`upgrade` needs `upgradable = true` at construction, `vault/src/lib.rs:822`). |
+| `balance()` | Deposit and withdraw for **every asset in the vault**, `rescue`, `report`, `Unwind`. Pausing does not help: paused strategies are still queried. Removing a strategy also needs its `balance()`. Most vaults are not upgradable (`upgrade` needs `upgradable = true` at construction, `vault/src/lib.rs:822`). |
 | `withdraw()` | User withdraws that need this strategy, `Unwind`, fee distribution, `rescue`. |
-| `deposit()` | `deposit(invest=true)` when allocated to you, `Invest`. Pausing removes you from auto-invest. |
+| `deposit()` | `Invest`. A user deposit goes on and its funds stay idle. |
 
 A strategy whose `balance()` can revert can permanently freeze every vault that lists it.
 
@@ -126,6 +120,6 @@ vault sees no gain and charges no fee. Report yield as growth in the underlying 
   stays invested in your strategy after every user exits.
 - `rescue` withdraws everything, zeroes the report and pauses the strategy
   (`vault/src/lib.rs:431-483`). Paused strategies still count in managed funds and are
-  still unwound pro-rata on user withdraws.
+  still unwound on user withdraws.
 - Vault error codes 100-202 and strategy error codes 401-455 overlap with factory codes
   401-406. Read errors by emitting contract.

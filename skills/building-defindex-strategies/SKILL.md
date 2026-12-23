@@ -1,6 +1,6 @@
 ---
 name: building-defindex-strategies
-description: Use when writing, reviewing or testing a Soroban strategy contract for DeFindex vaults on Stellar - implementing DeFindexStrategyTrait from the defindex-strategy-core crate, deciding what deposit, withdraw or balance return, handling shares, rounding, harvest, keepers or depositor allowlists, or debugging a vault that reverts, shows phantom gains or losses, WrongLockedFees, or StrategyWithdrawError.
+description: Use when writing, reviewing or testing a Soroban strategy contract for DeFindex vaults on Stellar - implementing DeFindexStrategyTrait from the defindex-strategy-core crate, deciding what deposit, withdraw or balance return, handling shares, rounding, harvest, keepers or depositor allowlists, or debugging a vault that reverts, shows phantom gains or losses, or StrategyWithdrawError.
 ---
 
 # Building DeFindex strategies
@@ -50,7 +50,7 @@ harvest event. The vault itself reads only `balance()`, never your events.
 4. **Deliver exactly `amount` to `to`, or return an error.** The vault never checks what
    arrived, and it records the requested amount as paid.
 5. **`withdraw(balance(vault))` always succeeds.** `rescue` does exactly that.
-6. **Accept dust.** Expect 1-unit deposits and small withdraws from pro-rata remainders and fees.
+6. **Accept dust.** Expect 1-unit deposits and small withdraws from remainders and fees.
 7. **Deposits fail closed, withdrawals never do.** Allowlist depositors by address or vault
    WASM hash; otherwise anyone can deposit directly and skip the vault's fees. Never gate,
    pause or allowlist `withdraw`.
@@ -63,8 +63,8 @@ harvest event. The vault itself reads only `balance()`, never your events.
 10. **Yield is growth of the underlying.** Holding a token whose balance never grows shows
     zero gain to the vault. Smooth harvest profit (vesting) so a deposit-then-withdraw around
     a harvest can't capture it.
-11. **Losses block vaults.** If `balance()` falls below the vault's locked fee, the vault
-    returns `WrongLockedFees` on deposit and withdraw until its manager releases fees.
+11. **Losses can reach the locked fees.** If `balance()` falls below the vault's locked fee,
+    the vault values your strategy at 0 and lowers the locked fee to that balance.
     Document every way your strategy can lose principal.
 
 12. **Keep storage alive.** `balance()` must not write, so it cannot extend TTLs. Extend
