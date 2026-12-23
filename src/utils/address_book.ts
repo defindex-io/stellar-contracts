@@ -1,128 +1,56 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { DRY_RUN } from "./cli.js";
+import { REPO_ROOT } from "./env_config.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
+/**
+ * Contract addresses and WASM hashes of one network.
+ *
+ * `.soroban/` (gitignored) is what this checkout deployed; `public/` (checked in) is what we
+ * publish for others to read. `publish-addresses` moves entries from the first to the second.
+ */
 export class AddressBook {
-  private ids: Map<string, string>;
-  private hashes: Map<string, string>;
-  private fileName: string;
+  private constructor(
+    private readonly path: string,
+    readonly ids: Record<string, string>,
+    readonly hashes: Record<string, string>
+  ) {}
 
-  constructor(
-    ids: Map<string, string>,
-    hashes: Map<string, string>,
-    fileName: string
-  ) {
-    this.ids = ids;
-    this.hashes = hashes;
-    this.fileName = fileName;
-  }
-
-  /**
-   * Load the address book from a file or create a blank one
-   *
-   * @param network - The network to load the contracts for
-   * @returns Contracts object loaded based on the network
-   */
-  static loadFromFile(
-    network: string,
-    addressBookPath: string = "../../.soroban"
-  ) {
-    const fileName = `${addressBookPath}/${network}.contracts.json`;
+  static loadFromFile(network: string, folder: ".soroban" | "public" = ".soroban"): AddressBook {
+    const path = `${folder}/${network}.contracts.json`;
+    let content = "{}";
     try {
-      const contractFile = readFileSync(path.join(__dirname, fileName));
-      const contractObj = JSON.parse(contractFile.toString());
-      return new AddressBook(
-        new Map(Object.entries(contractObj.ids)),
-        new Map(Object.entries(contractObj.hashes)),
-        fileName
-      );
-    } catch {
-      // unable to load file, it likely doesn't exist
-      return new AddressBook(new Map(), new Map(), fileName);
+      content = readFileSync(REPO_ROOT + path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    const { ids = {}, hashes = {} } = JSON.parse(content);
+    return new AddressBook(path, ids, hashes);
   }
 
-  /**
-   * Write the current address book to a file
-   */
+  /** A dry run deployed nothing, so it has nothing to record. */
   writeToFile() {
-    const dirPath = path.join(__dirname, "../../.soroban/");
-    const filePath = path.join(__dirname, this.fileName);
-
-    if (!existsSync(dirPath)) {
-      mkdirSync(dirPath, { recursive: true });
-    }
-
-    const newFile = JSON.stringify(
-      this,
-      (key, value) => {
-        if (value instanceof Map) {
-          return Object.fromEntries(value);
-        } else if (key !== "fileName") {
-          // Use strict inequality
-          return value;
-        }
-      },
-      2
-    );
-
-    writeFileSync(filePath, newFile);
+    if (DRY_RUN) return;
+    mkdirSync(`${REPO_ROOT}${this.path.split("/")[0]}`, { recursive: true });
+    writeFileSync(REPO_ROOT + this.path, `${JSON.stringify({ ids: this.ids, hashes: this.hashes }, null, 2)}\n`);
   }
 
-  /**
-   * Get the hex encoded contractId for a given contractKey
-   * @param contractKey - The name of the contract
-   * @returns Hex encoded contractId
-   */
-  getContractId(contractKey: string) {
-    const contractId = this.ids.get(contractKey);
-
-    if (contractId != undefined) {
-      return contractId;
-    } else {
-      console.error(
-        `unable to find address for ${contractKey} in ${this.fileName}`
-      );
-      throw Error();
-    }
+  getContractId(key: string): string {
+    const id = this.ids[key];
+    if (!id) throw new Error(`No address for '${key}' in ${this.path}. Deploy it first.`);
+    return id;
   }
 
-  /**
-   * Set the hex encoded contractId for a given contractKey
-   * @param contractKey - The name of the contract
-   * @param contractId Hex encoded contractId
-   */
-  setContractId(contractKey: string, contractId: string) {
-    this.ids.set(contractKey, contractId);
+  setContractId(key: string, id: string) {
+    this.ids[key] = id;
   }
 
-  /**
-   * Get the hex encoded wasmHash for a given contractKey
-   * @param contractKey - The name of the contract
-   * @returns Hex encoded wasmHash
-   */
-  getWasmHash(contractKey: string) {
-    const washHash = this.hashes.get(contractKey);
-
-    if (washHash != undefined) {
-      return washHash;
-    } else {
-      console.error(
-        `unable to find hash for ${contractKey} in ${this.fileName}`
-      );
-      throw Error();
-    }
+  getWasmHash(key: string): string {
+    const hash = this.hashes[key];
+    if (!hash) throw new Error(`No WASM hash for '${key}' in ${this.path}. Install it first.`);
+    return hash;
   }
 
-  /**
-   * Set the hex encoded wasmHash for a given contractKey
-   * @param contractKey - The name of the contract
-   * @param wasmHash - Hex encoded wasmHash
-   */
-  setWasmHash(contractKey: string, wasmHash: string) {
-    this.hashes.set(contractKey, wasmHash);
+  setWasmHash(key: string, hash: string) {
+    this.hashes[key] = hash;
   }
 }

@@ -1,55 +1,46 @@
+/**
+ * Uploads the vault and factory WASM and deploys a factory, the contract that creates vaults.
+ *
+ *   yarn deploy-factory <network>
+ *
+ * Needs:  DEPLOYER_SECRET_KEY, and on testnet the WASM from `make build`. On mainnet it uses the vault
+ *         and factory code already published in `public/`, unless you pass --new-wasm.
+ * Reads:  factory admin, fee receiver and fee from configs.json.
+ * Writes: defindex_factory in .soroban/<network>.contracts.json.
+ * Mainnet only simulates unless you pass --send.
+ */
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { AddressBook } from "./utils/address_book.js";
-import {
-  airdropAccount,
-  airdropAddress,
-  deployContract,
-  installContract
-} from "./utils/contract.js";
+import { runScript } from "./utils/cli.js";
+import { deployContract, ensureFunded, installContract } from "./utils/contract.js";
 import { config } from "./utils/env_config.js";
 
-export async function deployContracts(addressBook: AddressBook) {
-  if (network != "mainnet") await airdropAccount(loadedConfig.admin);
-  let account = await loadedConfig.horizonRpc.loadAccount(
-    loadedConfig.admin.publicKey()
-  );
-  console.log("publicKey", loadedConfig.admin.publicKey());
-  let balance = account.balances.filter((item) => item.asset_type == "native");
-  console.log("Current Admin account balance:", balance[0].balance);
+await runScript(async () => {
+  const { network, admin, settings } = config();
+  const feeBps = Number(settings.defindex_fee);
+  console.log(`Factory on ${network}
+  deployer:      ${admin.publicKey()}
+  admin:         ${settings.defindex_factory_admin}
+  fee receiver:  ${settings.defindex_fee_receiver}
+  DeFindex fee:  ${feeBps} bps (${feeBps / 100}% of the vault fee)`);
 
-  console.log("-------------------------------------------------------");
-  console.log("Deploying DeFindex Factory");
-  console.log("-------------------------------------------------------");
-  await installContract("defindex_vault", addressBook, loadedConfig.admin);
-  await installContract("defindex_factory", addressBook, loadedConfig.admin);
+  await ensureFunded(admin.publicKey());
+  await ensureFunded(settings.defindex_fee_receiver);
 
-  const defindexReceiver = loadedConfig.defindexFeeReceiver;
-  const defindexFee = loadedConfig.defindexFee;
-  if (network != "mainnet") await airdropAddress(defindexReceiver);
-
-  const factoryInitParams: xdr.ScVal[] = [
-    new Address(loadedConfig.defindexFactoryAdmin).toScVal(),
-    new Address(defindexReceiver).toScVal(),
-    nativeToScVal(defindexFee, {type: "u32"}),
-    nativeToScVal(Buffer.from(addressBook.getWasmHash("defindex_vault"), "hex")),
-  ];
+  const addressBook = AddressBook.loadFromFile(network);
+  const vaultHash = await installContract("defindex_vault", addressBook, admin);
+  await installContract("defindex_factory", addressBook, admin);
 
   await deployContract(
     "defindex_factory",
     "defindex_factory",
     addressBook,
-    factoryInitParams,
-    loadedConfig.admin
+    [
+      new Address(settings.defindex_factory_admin).toScVal(),
+      new Address(settings.defindex_fee_receiver).toScVal(),
+      nativeToScVal(feeBps, { type: "u32" }),
+      xdr.ScVal.scvBytes(Buffer.from(vaultHash, "hex")),
+    ],
+    admin
   );
-}
-
-const network = process.argv[2];
-const loadedConfig = config(network);
-const addressBook = AddressBook.loadFromFile(network);
-
-try {
-  await deployContracts(addressBook);
-} catch (e) {
-  console.error(e);
-}
-addressBook.writeToFile();
+});

@@ -1,51 +1,44 @@
-import { copyFileSync, existsSync, mkdirSync } from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+/**
+ * Copies what this checkout deployed into the checked-in address book, which SDKs and apps read.
+ *
+ *   yarn publish-addresses <network> [key...] [--replace]
+ *
+ * Entries already published stay as they are unless you pass --replace. Test strategies, such as
+ * xlm_blend_strategy_0, are never published. Sends no transaction.
+ *
+ * Reads:  .soroban/<network>.contracts.json
+ * Writes: public/<network>.contracts.json. Review it with git diff.
+ */
+import { AddressBook } from "./utils/address_book.js";
+import { DRY_RUN, hasFlag, positionals, runScript } from "./utils/cli.js";
+import { config } from "./utils/env_config.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+/** Copies left by the on-chain tests, such as `xlm_blend_strategy_0`. */
+const isTestStrategy = (key: string) => /_strategy_\d+$/.test(key);
 
-// Function to copy file
-function copyFile(source: string, destination: string) {
-    copyFileSync(source, destination);
-    console.log(`Copied ${path.basename(source)} to ${destination}`);
-}
+await runScript(async () => {
+  const { network } = config();
+  const only = positionals.slice(1);
+  const local = AddressBook.loadFromFile(network);
+  const published = AddressBook.loadFromFile(network, "public");
+  let changes = 0;
 
-// Main function to handle the copying process
-function main(network: string) {
-    const sorobanDir = path.join('/workspace/apps/contracts/.soroban');
-    const publicDir = path.join('/workspace/public');
-
-    // Ensure the public directory exists
-    if (!existsSync(publicDir)) {
-        console.log('Creating public directory...');
-        mkdirSync(publicDir, { recursive: true });
+  const merge = (kind: "ids" | "hashes") => {
+    for (const [key, value] of Object.entries(local[kind])) {
+      const current = published[kind][key];
+      if (current === value || isTestStrategy(key) || (only.length > 0 && !only.includes(key))) continue;
+      if (current && !hasFlag("replace")) {
+        console.log(`kept     ${key}: ${current} (local is ${value}, pass --replace to publish it)`);
+        continue;
+      }
+      published[kind][key] = value;
+      changes++;
+      console.log(`${current ? "replaced" : "added   "} ${key}: ${value}`);
     }
-    else {
-        console.log('Public directory already exists...');
-    }
+  };
+  merge("ids");
+  merge("hashes");
 
-    // Define files to copy
-    const filesToCopy = [`${network}.contracts.json`];
-
-    filesToCopy.forEach(file => {
-        const sourcePath = path.join(sorobanDir, file);
-        const destPath = path.join(publicDir, file);
-
-        if (existsSync(sourcePath)) {
-            copyFile(sourcePath, destPath);
-        } else {
-            console.warn(`Warning: File ${file} does not exist and cannot be copied.`);
-        }
-    });
-}
-
-// Extract network argument from command line
-const network = process.argv[2];
-
-if (!network) {
-    console.error('Error: Network parameter is required.');
-    process.exit(1);
-}
-
-main(network);
+  if (changes > 0 && !DRY_RUN) published.writeToFile();
+  console.log(changes > 0 ? `${changes} changes in public/${network}.contracts.json. Review them with git diff.` : "Nothing to publish.");
+});

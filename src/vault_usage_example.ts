@@ -1,178 +1,60 @@
-import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { green } from "./tests/common.js";
+/**
+ * Operates an existing vault by hand: shows its funds, deposits, withdraws, invests or unwinds.
+ *
+ *   yarn vault-example <network> <vault> <action> ...
+ *
+ * Run it without arguments after the network to see every action.
+ *
+ * Needs: TEST_USER to deposit and withdraw. DEPLOYER_SECRET_KEY to invest and unwind, and it must be
+ *        the vault's manager or rebalance manager.
+ * Mainnet only simulates unless you pass --send.
+ */
+import { StrKey } from "@stellar/stellar-sdk";
 import { AddressBook } from "./utils/address_book.js";
-import { airdropAccount, invokeContract, invokeCustomContract } from "./utils/contract.js";
+import { positionals, runScript } from "./utils/cli.js";
 import { config } from "./utils/env_config.js";
-import { Instruction, mapInstructionsToParams } from "./utils/vault.js";
+import { deposit, getManagedFunds, getShares, rebalance, withdraw } from "./utils/vault.js";
 
-const network = process.argv[2];
-const addressBook = AddressBook.loadFromFile(network, "../../../../public");
+const USAGE = `yarn vault-example <network> <vault> funds
+yarn vault-example <network> <vault> deposit  <amount> [min]
+yarn vault-example <network> <vault> withdraw <shares> [min]
+yarn vault-example <network> <vault> invest   <amount> <strategy>
+yarn vault-example <network> <vault> unwind   <amount> <strategy>
 
-const deposit = async () => {
-  const amount = [1_0_000_000];
-  const invest = false;
-  try {
-    const vault_address = addressBook.getContractId("usdc_palta_vault");
-    
-    const user = config(network).getUser('TEST_USER');
-    if (network !== "mainnet") await airdropAccount(user);
+Amounts are in stroops. Vaults and strategies are addresses, or keys of the address book.`;
 
-    const amountsDesired = amount.map((am) => BigInt(am)); // Amounts to deposit
-    const amountsMin = amount.map((_) => BigInt(0)); // Minimum amount for transaction to succeed
+await runScript(async () => {
+  const loadedConfig = config();
+  const { network } = loadedConfig;
+  const [, vaultName, action, amountText, last] = positionals;
+  if (!vaultName || !action) throw new Error(`Usage:\n${USAGE}`);
+  const addressBook = AddressBook.loadFromFile(network, network === "mainnet" ? "public" : ".soroban");
+  const resolve = (name: string) => (StrKey.isValidContract(name) ? name : addressBook.getContractId(name));
+  const vault = resolve(vaultName);
 
-    const depositParams: xdr.ScVal[] = [
-      xdr.ScVal.scvVec(
-        amountsDesired.map((amount) => nativeToScVal(amount, { type: "i128" }))
-      ),
-      xdr.ScVal.scvVec(
-        amountsMin.map((min) => nativeToScVal(min, { type: "i128" }))
-      ),
-      new Address(user.publicKey()).toScVal(),
-      xdr.ScVal.scvBool(!!invest),
-    ];
-    const result = await invokeCustomContract(
-      vault_address,
-      "deposit",
-      depositParams,
-      user
-    );
-    console.log(green, "Deposit successful:", scValToNative(result.returnValue));
-    
-  } catch (error: any) {
-    console.error("Error in depositToVault:", error);
-  }
-};
+  if (action === "funds") return console.dir(await getManagedFunds(vault), { depth: null });
 
-const withdraw = async (
-) => {
-  const withdrawAmount = 2_0_000_000;
-  const min_amounts_out = [0];
-  try {
-    const vault_address = addressBook.getContractId("usdc_palta_vault");
-    
-    const user = config(network).getUser('TEST_USER');
-    if (network !== "mainnet") await airdropAccount(user);
-
-    const minAmountsOut: xdr.ScVal[] = min_amounts_out.map((amount) =>
-      nativeToScVal(BigInt(amount), { type: "i128" })
-    );
-    const withdrawParams: xdr.ScVal[] = [
-      nativeToScVal(BigInt(withdrawAmount), { type: "i128" }),
-      xdr.ScVal.scvVec(minAmountsOut),
-      new Address(user.publicKey()).toScVal()
-    ];
-    const result = await invokeCustomContract(
-      vault_address,
-      "withdraw",
-      withdrawParams,
-      user
-    );
-    console.log(
-      green, "Withdrawal successful:",
-      scValToNative(result.returnValue)
-    );
-  } catch (error: any) {
-    console.error("Error in withdraw:", error);
-  }
-};
-
-const invest = async () => {
-  const amount = 1_0_000_000;
-  try {
-    const vault_address = addressBook.getContractId("usdc_palta_vault");
-    const admin = config(network).getUser('DEPLOYER_SECRET_KEY');
-    if (network !== "mainnet") await airdropAccount(admin);
-
-    const invest_amount = BigInt(Math.ceil(amount));
-    const instructions: Instruction[] = [
-      {
-        type: "Invest",
-        strategy: addressBook.getContractId("usdc_blend_autocompound_fixed_strategy"),
-        amount: invest_amount,
+  if (!/^\d+$/.test(amountText ?? "")) throw new Error(`Usage:\n${USAGE}`);
+  const amount = BigInt(amountText);
+  const run = async () => {
+    switch (action) {
+      case "deposit":
+        return deposit(vault, [amount], loadedConfig.getUser("TEST_USER"), { min: [BigInt(last ?? amount)] });
+      case "withdraw": {
+        const user = loadedConfig.getUser("TEST_USER");
+        console.log(`Shares owned: ${await getShares(vault, user.publicKey())}`);
+        return withdraw(vault, amount, [BigInt(last ?? 0)], user);
       }
-    ];
-    const params = mapInstructionsToParams(instructions);
-    const rebalanceResult = await invokeCustomContract(
-      vault_address,
-      "rebalance",
-      [new Address(admin.publicKey()).toScVal(), params],
-      admin
-    );
-    if(rebalanceResult.status != 'ERROR') {
-      console.log(green, "Invest result:", rebalanceResult.status);
-      console.log("Tx Hash:", rebalanceResult.txHash);
-      return { result: rebalanceResult, status: 'ok' };
-    }
-    else {
-      console.error('Invest failed:', rebalanceResult.errorResult.result);
-      throw rebalanceResult.errorResult;
-    }
-  } catch (error: any) { 
-    console.error("Error in invest:", error);
-  }
-};
-
-const unwind = async () => {
-  const amount = 4_0_000_000;
-  try {
-    const vault_address = addressBook.getContractId("usdc_palta_vault");
-    const admin = config(network).getUser('DEPLOYER_SECRET_KEY');
-    if (network !== "mainnet") await airdropAccount(admin);
-
-    const invest_amount = BigInt(Math.ceil(amount));
-    const instructions: Instruction[] = [
-      {
-        type: "Unwind",
-        strategy: addressBook.getContractId("usdc_blend_autocompound_fixed_strategy"),
-        amount: invest_amount,
+      case "invest":
+      case "unwind": {
+        if (!last) throw new Error(`Usage:\n${USAGE}`);
+        const type = action === "invest" ? "Invest" : "Unwind";
+        return rebalance(vault, [{ type, strategy: resolve(last), amount }], loadedConfig.admin);
       }
-    ];
-    const params = mapInstructionsToParams(instructions);
-    const rebalanceResult = await invokeCustomContract(
-      vault_address,
-      "rebalance",
-      [new Address(admin.publicKey()).toScVal(), params],
-      admin
-    );
-    if(rebalanceResult.status != 'ERROR') {
-      console.log(green, "Unwind result:", rebalanceResult.status);
-      console.log("Tx Hash:", rebalanceResult.txHash);
-      return { result: rebalanceResult, status: 'ok' };
+      default:
+        throw new Error(`Usage:\n${USAGE}`);
     }
-    else {
-      console.error('Unwind failed:', rebalanceResult.errorResult.result);
-      throw rebalanceResult.errorResult;
-    }
-
-  } catch (error: any) {
-    console.error("Error in unwind:", error);
-  }
-};
-
-const harvest = async () => {
-  try {
-    const blend_keeper = config(network).getUser('BLEND_KEEPER_SECRET_KEY');
-    const data = nativeToScVal(null)
-    const harvestParams: xdr.ScVal[] = [
-      new Address(blend_keeper.publicKey()).toScVal(),
-      data
-    ]
-    const harvestResult = await invokeContract(
-      'xlm_blend_strategy',
-      addressBook,
-      'harvest',
-      harvestParams,
-      blend_keeper,
-      false
-    );
-    console.log(green, "Harvest result:", harvestResult.status);
-    const harvestResultValue = scValToNative(harvestResult.returnValue);
-    console.log("Harvest result value:", harvestResultValue);
-  } catch (error: any) {
-    console.error("Error in harvest:", error);
-  }
-}
-// await deposit();
-// await invest();
-//await withdraw();
-//await unwind();
+  };
+  const { status, hash } = await run();
+  console.log(status, hash);
+});
