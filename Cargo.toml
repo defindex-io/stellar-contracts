@@ -1,5 +1,5 @@
 [workspace]
-members = ["common", "strategies/*", "vault", "factory", "integration-test"]
+members = ["common", "strategies/*", "strategies_registry", "vault", "factory", "integration-test"]
 exclude = [
     "strategies/external_wasms",
 ]
