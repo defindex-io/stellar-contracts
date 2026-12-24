@@ -41,9 +41,17 @@
 - `set_fee_receiver` accepts Manager or the current VaultFeeReceiver. `set_emergency_manager` and `set_rebalance_manager` are Manager-only. The doc comments in `interface.rs` for `set_fee_receiver` and `set_emergency_manager` say "manager or emergency manager"; the code is authoritative.
 - Role handoff is single-step. `ManagerNotInQueue`, `SetManagerBeforeTime` and `QueueEmpty` exist in `ContractError` but no queue is implemented.
 
+### Strategy management
+
+- `add_strategy` and `remove_strategy` are Manager-only. Adding needs a strategy listed in the [registry](strategies-registry.md), a balance of exactly 0 and fewer than `MAX_STRATEGIES` in the asset (`WrongStrategiesLength`). The constructor does not check that maximum.
+- **The last strategy in the list has to hold funds** when two or more others do: `withdraw` and `deposit(invest = true)` give it the rounding remainder, and a withdrawal reverts if it cannot pay it. That is why `add_strategy` inserts at the front. After emptying the last strategy, remove it.
+- `remove_strategy` needs a balance of 0 and a stored report with `prev_balance` and `gains_or_losses` at 0, which is how `rescue` leaves it when it moves funds. It deletes the report.
+- `STRATEGIES_REGISTRY` is a compile-time address: `make build` is for mainnet and `make build FEATURES=testnet` for testnet. The zero address means not deployed yet, and `add_strategy` fails.
+- `ContractError` is full: `contracterror` takes at most 50 variants.
+
 ### Fixed at construction
 
-- Assets, strategies, protocol fee receiver and rate, Soroswap router and `Upgradable` are written only by `__constructor`; there is no setter or add/remove entrypoint. `pause_strategy` / `rescue` are the only strategy lifecycle controls. Changing the set means a new vault.
+- Assets, protocol fee receiver and rate, Soroswap router and `Upgradable` are written only by `__constructor`; there is no setter.
 - `is_upgradable` defaults to `true` when the key is absent; `upgrade` returns `NotUpgradable` when it is false.
 - The constructor checks each strategy's `asset()` against its asset and fails with `StrategyDoesNotSupportAsset`. Token decimals are hardcoded to 7.
 - `get_defindex_protocol_fee_rate`, `get_vault_fee` and `get_soroswap_router` `.unwrap()`, so they panic on missing keys instead of returning `NotInitialized`.
