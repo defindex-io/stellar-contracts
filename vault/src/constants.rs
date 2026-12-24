@@ -2,7 +2,7 @@
 pub(crate) const SCALAR_BPS: i128 = 10_000;
 
 /// Maximum number of strategies per asset.
-pub(crate) const MAX_STRATEGIES: u32 = 8;
+pub(crate) const MAX_STRATEGIES: u32 = 6;
 
 /// Strategies registry of the network the wasm is built for. The zero address is a
 /// placeholder until the registry is deployed: with it, no strategy can be added.
