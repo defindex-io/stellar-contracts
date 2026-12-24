@@ -13,6 +13,7 @@ The published interface between DeFindex vaults and every strategy, including st
 - **`init_args` is positional and untyped.** The trait has no schema or length check; each strategy defines its own order, and a mismatch is a runtime `into_val`/`expect` panic at deploy, not a compile error.
 - **`asset()` must return the underlying token.** The vault constructor rejects a strategy whose `asset()` differs from the asset it is mounted under.
 - **Event topics are `(strategy_name: String, symbol)`**, not a fixed contract prefix. Indexers key on the name each strategy passes in.
+- **The published 0.3.0 emits a different event shape:** topics `("deposit_event" | "withdraw_event" | "harvest_event", strategy_name)`, through `#[contractevent]`. Its source is only in the crates.io tarball, not in this repo. Strategies in other repos build on it while the ones here use the local shape, so an indexer must decode both.
 - **`price_per_share` in `HarvestEvent` is a hint**, optionally scaled by `SCALAR_12`. Blend passes a real value; hodl and fixed_apr pass `0`.
 - **Blend-specific error codes (451-455) live in the shared enum**, so external strategies inherit codes they never raise. Codes 401+ overlap with `FactoryError`; disambiguate by the emitting contract.
 - **Bumping the version is a publish event.** The crate is `publish = true` with its own version, independent of the workspace version. In-repo consumers use the workspace path dependency, so a version bump alone does not change them.
