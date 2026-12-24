@@ -1,9 +1,10 @@
 use defindex_strategy_core::DeFindexStrategyClient;
 use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
-use soroban_sdk::{vec, Address, Env, IntoVal, Symbol, panic_with_error};
+use soroban_sdk::{vec, Address, Env, IntoVal, String, Symbol, panic_with_error};
 
+use crate::constants::{MAX_STRATEGIES, STRATEGIES_REGISTRY};
 use crate::report::Report;
-use crate::storage::{get_report, set_report};
+use crate::storage::{get_report, remove_report, set_report};
 use crate::{
     storage::{get_asset, get_assets, get_total_assets, set_asset},
     ContractError,
@@ -178,4 +179,79 @@ pub fn invest_in_strategy(
     set_report(e, strategy_address, &report);
 
     Ok(report)
+}
+
+/// Adds a strategy listed in the registry to its asset. Returns the asset.
+pub fn add_strategy(
+    e: &Env,
+    strategy_address: &Address,
+    name: &String,
+) -> Result<Address, ContractError> {
+    let is_listed: bool = e.invoke_contract(
+        &Address::from_str(e, STRATEGIES_REGISTRY),
+        &Symbol::new(e, "is_listed"),
+        vec![e, strategy_address.to_val()],
+    );
+    if !is_listed {
+        return Err(ContractError::StrategyNotListed);
+    }
+
+    let strategy_client = get_strategy_client(e, strategy_address.clone());
+    let asset_address = strategy_client.asset();
+
+    for i in 0..get_total_assets(e)? {
+        let mut asset = get_asset(e, i)?;
+        if asset.address != asset_address {
+            continue;
+        }
+        if get_strategy_struct(strategy_address, &asset).is_ok() {
+            return Err(ContractError::DuplicatedStrategy);
+        }
+        if asset.strategies.len() >= MAX_STRATEGIES {
+            return Err(ContractError::WrongStrategiesLength);
+        }
+        if strategy_client.balance(&e.current_contract_address()) != 0 {
+            return Err(ContractError::StrategyNotEmpty);
+        }
+        // First in the list: deposits and withdrawals leave the rounding remainder to the last
+        // strategy, which has to hold funds
+        asset.strategies.push_front(Strategy {
+            address: strategy_address.clone(),
+            name: name.clone(),
+            paused: false,
+        });
+        set_asset(e, i, &asset);
+
+        return Ok(asset_address);
+    }
+
+    Err(ContractError::StrategyDoesNotSupportAsset)
+}
+
+/// Removes a strategy with no balance and nothing left in its report, which is deleted.
+/// Returns the asset and the removed strategy.
+pub fn remove_strategy(
+    e: &Env,
+    strategy_address: &Address,
+) -> Result<(Address, Strategy), ContractError> {
+    for i in 0..get_total_assets(e)? {
+        let mut asset = get_asset(e, i)?;
+        let Some(j) = asset.strategies.iter().position(|s| &s.address == strategy_address) else {
+            continue;
+        };
+        let balance = get_strategy_client(e, strategy_address.clone())
+            .balance(&e.current_contract_address());
+        let report = get_report(e, strategy_address);
+        if balance != 0 || report.prev_balance != 0 || report.gains_or_losses != 0 {
+            return Err(ContractError::StrategyNotEmpty);
+        }
+        let strategy = asset.strategies.get_unchecked(j as u32);
+        asset.strategies.remove(j as u32);
+        set_asset(e, i, &asset);
+        remove_report(e, strategy_address);
+
+        return Ok((asset.address, strategy));
+    }
+
+    Err(ContractError::StrategyNotFound)
 }

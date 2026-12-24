@@ -176,3 +176,9 @@ pub fn set_is_upgradable(e: &Env, value: &bool) {
 pub fn is_upgradable(e: &Env) -> bool {
     e.storage().instance().get(&DataKey::Upgradable).unwrap_or(true)
 }
+
+pub fn remove_report(e: &Env, strategy_address: &Address) {
+    e.storage()
+        .persistent()
+        .remove(&DataKey::Report(strategy_address.clone()));
+}

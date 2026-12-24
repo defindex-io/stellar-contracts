@@ -9,6 +9,7 @@ mod get_asset_amounts_per_shares;
 mod initialize;
 mod rebalance;
 mod rescue;
+mod strategy_management;
 mod upgrade;
 mod withdraw;
 mod router;

@@ -1070,4 +1070,26 @@ impl VaultManagementTrait for DeFindexVault {
 
         Ok(distributed_fees)
     }
+
+    /// Adds a strategy listed in the strategies registry to the asset it uses.
+    fn add_strategy(e: Env, strategy_address: Address, name: String) -> Result<(), ContractError> {
+        extend_instance_ttl(&e);
+        let access_control = AccessControl::new(&e);
+        access_control.require_role(&RolesDataKey::Manager);
+
+        let asset = strategies::add_strategy(&e, &strategy_address, &name)?;
+        events::emit_strategy_added_event(&e, strategy_address, asset, name);
+        Ok(())
+    }
+
+    /// Removes a strategy whose balance and report are at 0.
+    fn remove_strategy(e: Env, strategy_address: Address) -> Result<(), ContractError> {
+        extend_instance_ttl(&e);
+        let access_control = AccessControl::new(&e);
+        access_control.require_role(&RolesDataKey::Manager);
+
+        let (asset, strategy) = strategies::remove_strategy(&e, &strategy_address)?;
+        events::emit_strategy_removed_event(&e, strategy_address, asset, strategy.name);
+        Ok(())
+    }
 }

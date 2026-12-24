@@ -1,5 +1,5 @@
 //! Definition of the Events used in the DeFindex Vault contract
-use soroban_sdk::{contracttype, symbol_short, Address, Env, Symbol, Val, Vec};
+use soroban_sdk::{contracttype, symbol_short, Address, Env, String, Symbol, Val, Vec};
 
 use crate::{models::{AssetInvestmentAllocation, CurrentAssetInvestmentAllocation}, report::Report};
 
@@ -332,3 +332,45 @@ pub(crate) fn emit_rebalance_zapper_event(
     e.events()
         .publish(("DeFindexVault", symbol_short!("rebalance")), event);
 } */
+
+// STRATEGY ADDED EVENT
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StrategyAddedEvent {
+    pub strategy_address: Address,
+    pub asset: Address,
+    pub name: String,
+}
+
+/// Publishes a `StrategyAddedEvent` to the event stream.
+pub(crate) fn emit_strategy_added_event(e: &Env, strategy_address: Address, asset: Address, name: String) {
+    let event = StrategyAddedEvent {
+        strategy_address,
+        asset,
+        name,
+    };
+
+    e.events()
+        .publish(("DeFindexVault", symbol_short!("added")), event);
+}
+
+// STRATEGY REMOVED EVENT
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StrategyRemovedEvent {
+    pub strategy_address: Address,
+    pub asset: Address,
+    pub name: String,
+}
+
+/// Publishes a `StrategyRemovedEvent` to the event stream.
+pub(crate) fn emit_strategy_removed_event(e: &Env, strategy_address: Address, asset: Address, name: String) {
+    let event = StrategyRemovedEvent {
+        strategy_address,
+        asset,
+        name,
+    };
+
+    e.events()
+        .publish(("DeFindexVault", symbol_short!("removed")), event);
+}

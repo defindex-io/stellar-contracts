@@ -447,4 +447,10 @@ pub trait VaultManagementTrait {
     /// # Returns
     /// * `Result<Vec<(Address, i128)>, ContractError>` - A vector of tuples with asset addresses and the total distributed fee amounts.
     fn distribute_fees(e: Env, caller: Address) -> Result<Vec<(Address, i128)>, ContractError>;
+
+    /// Adds a strategy listed in the strategies registry to the asset it uses. Manager only.
+    fn add_strategy(e: Env, strategy_address: Address, name: String) -> Result<(), ContractError>;
+
+    /// Removes a strategy whose balance and report are at 0. Manager only.
+    fn remove_strategy(e: Env, strategy_address: Address) -> Result<(), ContractError>;
 }

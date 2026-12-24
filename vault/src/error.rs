@@ -71,6 +71,10 @@ pub enum ContractError {
     SoroswapRouterError = 200,
     SwapExactInError = 201,
     SwapExactOutError = 202,
+
+    // Strategy management errors
+    StrategyNotListed = 210,
+    StrategyNotEmpty = 211,
 }
 
 impl From<SoroswapLibraryError> for ContractError {
