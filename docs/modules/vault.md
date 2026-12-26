@@ -46,7 +46,7 @@
 
 - `add_strategy` and `remove_strategy` are Manager-only. Adding needs a strategy listed in the [registry](strategies-registry.md), a balance of exactly 0 and fewer than `MAX_STRATEGIES` in the asset (`WrongStrategiesLength`).
 - `remove_strategy` needs a balance of 0 and a stored report with `prev_balance` and `gains_or_losses` at 0, which is how `rescue` leaves it when it moves funds. It deletes the report and unsets the liquidity strategy if it was that one; only the `removed` event is emitted.
-- `STRATEGIES_REGISTRY` is a compile-time address: `make build` is for mainnet and `make build FEATURES=testnet` for testnet. The zero address means not deployed yet, and `add_strategy` fails.
+- `STRATEGIES_REGISTRY` is a compile-time address: `make build` is for mainnet and `make build FEATURES=testnet` for testnet. Until the registry is deployed there, `add_strategy` fails.
 - `ContractError` is full: `contracterror` takes at most 50 variants.
 
 ### Fixed at construction

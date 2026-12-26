@@ -35,10 +35,8 @@ pub(super) struct Setup<'a> {
 
 /// Creates a vault with `counts[i]` strategies for token `i` and a 20% fee.
 pub(super) fn setup<'a>(counts: &[usize]) -> Setup<'a> {
-    let mut test = DeFindexVaultTest::setup();
+    let test = DeFindexVaultTest::setup();
     let env = test.env.clone();
-    // The first generated address is the registry placeholder
-    test.emergency_manager = Address::generate(&env);
     env.mock_all_auths();
 
     let registry_address = Address::from_str(&env, STRATEGIES_REGISTRY);
