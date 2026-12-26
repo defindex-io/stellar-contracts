@@ -8,11 +8,16 @@
     "cetes_blend_autocompound_etherfuse_strategy": "CAZ3LLLKPWEOVK6K4G5NCQ2VXWABLFIPKKNMN5GLKMZKEN7JSKTEMIKN",
     "ustry_blend_autocompound_etherfuse_strategy": "CA3SO5RRKOONAPWVR5XY6CMOYZGN4M4QKVIGX5DFRIIJUJW2SFSELBXL",
     "tesouro_blend_autocompound_etherfuse_strategy": "CDSCVJHJWUZQMR64FVK3XMND5NKSN7Z23KPRCHKFHVGOEJBWPVH5B5XA",
-    "usdc_blend_autocompound_fixed_v2_1_strategy": "CBOOMLVN6JY5AZT523EBAKLXJBNTZHXXLQEBPOKQEXC7WSC474325NBB"
+    "usdc_blend_autocompound_fixed_v2_1_strategy": "CBOOMLVN6JY5AZT523EBAKLXJBNTZHXXLQEBPOKQEXC7WSC474325NBB",
+    "usdc_kinetic_autocompound_strategy": "CAOK66QTVE2QXWJPDXDX75ULFKUQDN43AXKYWOBZAERCPZOJL2UEBVJW",
+    "usdc_precept_supply_xlm_usdc_strategy": "CCQIXK6N7YEHDHHOYX3JQ7N3OPXN6DYQECCB5ML7OTXJWCJPJ3TOZLMH",
+    "usdc_precept_supply_dejaaa_usdc_strategy": "CABL7D4IPO7NM3R6XTRPR625DPZNKHUVIUSKJKRTAY43LQMNKMYVNO7Z"
   },
   "hashes": {
     "blend_strategy": "11329c2469455f5a3815af1383c0cdddb69215b1668a17ef097516cde85da988",
     "defindex_vault": "ae3409a4090bc087b86b4e9b444d2b8017ccd97b90b069d44d005ab9f8e1468b",
-    "defindex_factory": "b0fe36b2b294d0af86846ccc4036279418907b60f6f74dae752847ae9d3bca0e"
+    "defindex_factory": "b0fe36b2b294d0af86846ccc4036279418907b60f6f74dae752847ae9d3bca0e",
+    "kinetic_strategy": "163d4c266d66f69b49593cbc23b6381fe8da3d5aa0a9d0c59b45923cab0a5ebd",
+    "precept_supply_strategy": "8db3c31e1105bda0e82f97905ee4a42e6e4701439736bd428c2d11cfc6dc26ce"
   }
 }
